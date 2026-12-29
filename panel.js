@@ -1,0 +1,424 @@
+import {
+  addTrack, getTracks, getPlaylists, getPlaylist, savePlaylist, removePlaylist,
+} from './db.js';
+
+const $ = (id) => document.getElementById(id);
+const AUDIO_FILE = /\.(mp3|mpeg)$/i; // some apps save MP3 audio as .mpeg
+let tracks = [];
+let playlists = [];
+let viewId = null; // the playlist on screen; null is the whole library
+let player = { currentId: null, playlistId: null, playing: false };
+let seeking = false;
+
+async function send(cmd, data = {}) {
+  const ready = await chrome.runtime.sendMessage({ type: 'ensure-offscreen' });
+  if (!ready?.ok) return void ($('error').textContent = ready?.error ?? 'Player failed to start.');
+  render(await chrome.runtime.sendMessage({ target: 'offscreen', cmd, ...data }));
+}
+
+const format = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const hue = (text) => [...text].reduce((h, c) => (h * 31 + c.codePointAt(0)) % 360, 7);
+const viewPlaylist = () => playlists.find((p) => p.id === viewId);
+
+function viewTracks() {
+  const playlist = viewPlaylist();
+  if (!playlist) return tracks;
+  return playlist.trackIds.map((id) => tracks.find((t) => t.id === id)).filter(Boolean);
+}
+
+const setIcon = (button, name) => button.querySelector('use').setAttribute('href', `#i-${name}`);
+
+function fill(range) {
+  const max = Number(range.max) || 1;
+  range.style.setProperty('--fill', `${(Number(range.value) / max) * 100}%`);
+}
+
+function render(state) {
+  if (!state) return;
+  player = state;
+  const label = state.playing ? 'Pause' : 'Play';
+  setIcon($('toggle'), label.toLowerCase());
+  $('toggle').title = label;
+  $('toggle').setAttribute('aria-label', label);
+  if (state.error) $('error').textContent = state.error;
+  if (!seeking) {
+    // A restored track has a position before its duration is known.
+    const duration = state.duration || tracks.find((t) => t.id === state.currentId)?.duration || 0;
+    $('seek').max = duration;
+    $('seek').value = state.position;
+    $('elapsed').textContent = format(state.position);
+    $('total').textContent = format(duration);
+    fill($('seek'));
+  }
+  $('volume').value = state.volume;
+  fill($('volume'));
+  $('shuffle').classList.toggle('on', state.shuffle);
+  $('repeat').classList.toggle('on', state.repeat !== 'off');
+  $('repeat').classList.toggle('one', state.repeat === 'one');
+  $('repeat').title = `Repeat: ${state.repeat}`;
+  $('repeat').setAttribute('aria-label', $('repeat').title);
+  // Shown once a song has looped; a single play-through without repeat is not a loop.
+  const looped = state.loops > 1 || (state.loops === 1 && state.repeat !== 'off');
+  $('loops').hidden = !looped;
+  if (looped) $('loops').textContent = `Played ${state.loops}×`;
+  highlight();
+}
+
+function highlight() {
+  const current = tracks.find((t) => t.id === player.currentId);
+  $('title').textContent = current?.name ?? 'Nothing playing';
+  $('now-cover').style.setProperty('--hue', current ? hue(current.name) : 260);
+  for (const li of $('list').children) {
+    const active = Number(li.dataset.id) === player.currentId;
+    li.classList.toggle('current', active);
+    li.classList.toggle('playing', active && player.playing);
+  }
+  const playingThis = player.playing && player.playlistId === viewId;
+  setIcon($('play-all'), playingThis ? 'pause' : 'play');
+  $('play-all').setAttribute('aria-label', playingThis ? 'Pause' : 'Play');
+}
+
+function element(tag, className, text) {
+  const el = document.createElement(tag);
+  el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function button(className, text, onClick) {
+  const el = element('button', className, text);
+  el.type = 'button';
+  el.addEventListener('click', onClick);
+  return el;
+}
+
+// Static markup only: never pass file or playlist names in here.
+function icon(name) {
+  const t = document.createElement('template');
+  t.innerHTML = `<svg><use href="#i-${name}"/></svg>`;
+  return t.content.firstChild;
+}
+
+function trackRow(track, index) {
+  const li = element('li', '');
+  li.dataset.id = track.id;
+
+  const number = element('span', 'number');
+  const bars = element('span', 'bars');
+  bars.append(element('i', ''), element('i', ''), element('i', ''));
+  number.append(element('span', '', index + 1), bars);
+
+  const cover = element('span', 'cover small');
+  cover.style.setProperty('--hue', hue(track.name));
+  cover.append(icon('note'));
+
+  const row = button('row', undefined, () => send('play', { id: track.id, playlistId: viewId }));
+  row.append(number, cover, element('span', 'name', track.name),
+    element('span', 'length', track.duration ? format(track.duration) : ''));
+
+  const more = button('icon', undefined, () => trackMenu(track));
+  more.setAttribute('aria-label', `Options for ${track.name}`);
+  more.append(icon('more'));
+
+  li.append(row, more);
+  return li;
+}
+
+function renderList() {
+  const all = viewTracks();
+  const query = $('search').value.trim().toLowerCase();
+  const rows = all.map(trackRow).filter((_, i) => all[i].name.toLowerCase().includes(query));
+  $('list').replaceChildren(...rows);
+  $('empty').hidden = rows.length > 0;
+  $('empty').textContent = all.length ? 'No matching songs.'
+    : viewId === null ? 'Add MP3 files or a folder, or drop them here.'
+    : 'This playlist is empty. Add songs here, or use ⋯ on a song in All songs.';
+  highlight();
+}
+
+// Reloads the library and playlists, then redraws everything.
+async function refresh() {
+  [tracks, playlists] = await Promise.all([getTracks(), getPlaylists()]);
+  if (viewId !== null && !viewPlaylist()) viewId = null;
+
+  const tab = (id, name) => {
+    const el = button(`tab${id === viewId ? ' active' : ''}`, name, () => show(id));
+    el.setAttribute('aria-pressed', id === viewId);
+    return el;
+  };
+  $('tabs').replaceChildren(
+    tab(null, 'All songs'),
+    ...playlists.map((p) => tab(p.id, p.name)),
+    button('tab', '＋ New playlist', () => askName('New playlist', '', createPlaylist)),
+  );
+
+  const name = viewPlaylist()?.name ?? 'All songs';
+  const list = viewTracks();
+  const minutes = Math.round(list.reduce((sum, t) => sum + (t.duration || 0), 0) / 60);
+  $('view-name').textContent = name;
+  $('view-meta').textContent = `${list.length} ${list.length === 1 ? 'song' : 'songs'} · ${minutes} min`;
+  document.body.style.setProperty('--hue', viewId === null ? 260 : hue(name));
+  renderList();
+}
+
+async function show(id) {
+  viewId = id;
+  $('search').value = '';
+  $('error').textContent = '';
+  await refresh();
+}
+
+function openDialog(title, ...content) {
+  $('dialog-title').textContent = title;
+  $('dialog-body').replaceChildren(...content);
+  if (!$('dialog').open) $('dialog').showModal();
+}
+
+function option(text, action, extra = '') {
+  return button(`option ${extra}`, text, async () => {
+    $('dialog').close();
+    await action();
+  });
+}
+
+function askName(title, value, onSave) {
+  const input = element('input', '');
+  input.value = value;
+  input.placeholder = 'Playlist name';
+  input.maxLength = 80;
+  const submit = async () => {
+    const name = input.value.trim();
+    if (!name) return input.focus();
+    $('dialog').close();
+    await onSave(name);
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    submit();
+  });
+  openDialog(title, input, button('accent', 'Save', submit));
+  input.select();
+}
+
+async function createPlaylist(name, trackIds = []) {
+  const id = await savePlaylist({ name, trackIds });
+  await show(id);
+}
+
+async function addToPlaylist(playlistId, ids) {
+  const playlist = await getPlaylist(playlistId);
+  if (!playlist) return;
+  await savePlaylist({ ...playlist, trackIds: [...new Set([...playlist.trackIds, ...ids])] });
+}
+
+function trackMenu(track) {
+  const options = playlists
+    .filter((p) => p.id !== viewId && !p.trackIds.includes(track.id))
+    .map((p) => option(`Add to ${p.name}`, async () => {
+      await addToPlaylist(p.id, [track.id]);
+      await refresh();
+    }));
+  options.push(option('Add to new playlist…', () => askName('New playlist', '', (n) => createPlaylist(n, [track.id]))));
+  if (viewId !== null) {
+    options.push(option('Remove from this playlist', async () => {
+      const playlist = viewPlaylist();
+      await savePlaylist({ ...playlist, trackIds: playlist.trackIds.filter((id) => id !== track.id) });
+      await refresh();
+    }));
+  }
+  options.push(option('Delete from library', async () => {
+    await send('remove', { id: track.id });
+    await refresh();
+  }, 'danger'));
+  openDialog(track.name, ...options);
+}
+
+function viewMenu() {
+  const playlist = viewPlaylist();
+  if (!playlist) {
+    return openDialog('All songs', option('Delete all songs and playlists', async () => {
+      await send('clear');
+      await refresh();
+    }, 'danger'));
+  }
+  openDialog(
+    playlist.name,
+    option('Rename playlist', () => askName('Rename playlist', playlist.name, async (name) => {
+      await savePlaylist({ ...playlist, name });
+      await refresh();
+    })),
+    option('Delete playlist (songs stay in All songs)', async () => {
+      await removePlaylist(playlist.id);
+      await show(null);
+    }, 'danger'),
+  );
+}
+
+function readDuration(file) {
+  return new Promise((resolve) => {
+    const probe = new Audio();
+    const url = URL.createObjectURL(file);
+    const done = (value) => {
+      URL.revokeObjectURL(url);
+      resolve(value);
+    };
+    probe.onloadedmetadata = () => done(Number.isFinite(probe.duration) ? probe.duration : 0);
+    probe.onerror = () => done(null);
+    probe.src = url;
+  });
+}
+
+// Files go into the playlist on screen. A folder added from All songs becomes its own playlist.
+async function addFiles(files, folderName) {
+  const target = viewId;
+  const library = await getTracks();
+  const skipped = [];
+  const ids = [];
+  $('error').textContent = '';
+  for (const file of files) {
+    const name = file.name.replace(AUDIO_FILE, '');
+    const existing = library.find((t) => t.name === name && t.blob.size === file.size);
+    if (existing) {
+      ids.push(existing.id);
+      continue;
+    }
+    const duration = await readDuration(file);
+    if (duration === null) {
+      skipped.push(file.name);
+      continue;
+    }
+    try {
+      const track = { name, duration, blob: file };
+      const id = await addTrack(track);
+      library.push({ ...track, id });
+      ids.push(id);
+    } catch {
+      skipped.push(file.name);
+    }
+  }
+  if (target !== null) await addToPlaylist(target, ids);
+  else if (folderName && ids.length) {
+    const existing = (await getPlaylists()).find((p) => p.name === folderName);
+    if (existing) await addToPlaylist(existing.id, ids);
+    viewId = existing?.id ?? (await savePlaylist({ name: folderName, trackIds: [...new Set(ids)] }));
+  }
+  await refresh();
+  if (skipped.length) $('error').textContent = `Could not add: ${skipped.join(', ')}`;
+}
+
+// Folders can hold cover art and other files, so keep only MP3s, in path order.
+function addFolderFiles(files, folderName) {
+  const path = (f) => f.webkitRelativePath || f.name;
+  const mp3s = files
+    .filter((f) => AUDIO_FILE.test(f.name) && !f.name.startsWith('._'))
+    .sort((a, b) => path(a).localeCompare(path(b), undefined, { numeric: true }));
+  if (!mp3s.length) return void ($('error').textContent = 'No MP3 files found.');
+  return addFiles(mp3s, folderName);
+}
+
+// Expands a dropped file or folder, including subfolders.
+async function filesIn(entry) {
+  if (entry.isFile) return [await new Promise((resolve, reject) => entry.file(resolve, reject))];
+  const reader = entry.createReader();
+  const found = [];
+  // readEntries returns results in batches until it returns an empty one.
+  for (;;) {
+    const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+    if (!batch.length) return found;
+    for (const child of batch.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) {
+      found.push(...(await filesIn(child)));
+    }
+  }
+}
+
+$('add').addEventListener('click', () => $('files').click());
+$('files').addEventListener('change', async (e) => {
+  await addFiles([...e.target.files]);
+  e.target.value = '';
+});
+$('add-folder').addEventListener('click', () => $('folder').click());
+$('folder').addEventListener('change', async (e) => {
+  const files = [...e.target.files];
+  await addFolderFiles(files, files[0]?.webkitRelativePath.split('/')[0]);
+  e.target.value = '';
+});
+
+// The saved choice wins; otherwise the CSS follows the system setting.
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => (localStorage.getItem('theme') ?? (systemDark.matches ? 'dark' : 'light')) === 'dark';
+
+function applyTheme() {
+  const chosen = localStorage.getItem('theme');
+  if (chosen) document.documentElement.dataset.theme = chosen;
+  const label = `Switch to ${isDark() ? 'light' : 'dark'} theme`;
+  setIcon($('theme'), isDark() ? 'sun' : 'moon');
+  $('theme').title = label;
+  $('theme').setAttribute('aria-label', label);
+}
+
+$('theme').addEventListener('click', () => {
+  localStorage.setItem('theme', isDark() ? 'light' : 'dark');
+  applyTheme();
+});
+systemDark.addEventListener('change', applyTheme);
+applyTheme();
+
+$('view-menu').addEventListener('click', viewMenu);
+$('search').addEventListener('input', renderList);
+$('play-all').addEventListener('click', () => {
+  if (player.playlistId === viewId && player.currentId !== null) return send('toggle');
+  const list = viewTracks();
+  if (!list.length) return;
+  const start = player.shuffle ? list[Math.floor(Math.random() * list.length)] : list[0];
+  send('play', { id: start.id, playlistId: viewId });
+});
+
+for (const cmd of ['toggle', 'next', 'prev', 'shuffle', 'repeat']) {
+  $(cmd).addEventListener('click', () => send(cmd));
+}
+$('volume').addEventListener('input', (e) => {
+  fill(e.target);
+  send('volume', { value: Number(e.target.value) });
+});
+$('seek').addEventListener('input', (e) => {
+  seeking = true;
+  fill(e.target);
+  $('elapsed').textContent = format(Number(e.target.value));
+});
+$('seek').addEventListener('change', async (e) => {
+  await send('seek', { time: Number(e.target.value) });
+  seeking = false;
+});
+
+addEventListener('dragover', (e) => {
+  e.preventDefault();
+  document.body.classList.add('dragging');
+});
+addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget) document.body.classList.remove('dragging');
+});
+addEventListener('drop', async (e) => {
+  e.preventDefault();
+  document.body.classList.remove('dragging');
+  // Entries must be read before the first await, while the drop data is still available.
+  const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry()).filter(Boolean);
+  const files = [];
+  for (const entry of entries) {
+    const found = await filesIn(entry);
+    // A file dropped on its own is kept, so an unplayable one gets reported.
+    files.push(...(entry.isFile ? found : found.filter((f) => AUDIO_FILE.test(f.name) && !f.name.startsWith('._'))));
+  }
+  const folderName = entries.length === 1 && entries[0].isDirectory ? entries[0].name : undefined;
+  if (files.length) await addFiles(files, folderName);
+  else $('error').textContent = 'No MP3 files found.';
+});
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg.type === 'state') render(msg.state);
+});
+
+await refresh();
+await send('get');
+// Open on the playlist that was last played.
+if (player.playlistId !== null) await show(player.playlistId);

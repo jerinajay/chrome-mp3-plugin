@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MP3 Player</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <svg hidden>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.500z"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M5 4h2.500v16H5zM20 4.500v15L9 12z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M16.500 4H19v16h-2.500zM4 4.500v15L15 12z"/></symbol>
+    <symbol id="i-shuffle" viewBox="0 0 24 24"><path class="line" d="M3 6h3.500c5 0 6 12 11 12H21M3 18h3.500c5 0 6-12 11-12H21M18 3l3 3-3 3M18 15l3 3-3 3"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 24 24"><path class="line" d="M17 3l3 3-3 3M20 6H8a4 4 0 0 0-4 4v1M7 21l-3-3 3-3M4 18h12a4 4 0 0 0 4-4v-1"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M3 9h4l6-5v16l-6-5H3z"/><path class="line" d="M16.500 8.500a5 5 0 0 1 0 7"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M3 10.500h3v3H3zM10.500 10.500h3v3h-3zM18 10.500h3v3h-3z"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 4l11-2v14.500a3 3 0 1 1-2-2.800V6.400l-7 1.300v11.800a3 3 0 1 1-2-2.800z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><path class="line" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.500 1.500M17.500 17.500L19 19M5 19l1.500-1.500M17.500 6.500L19 5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path class="line" d="M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z"/></symbol>
+  </svg>
+
+  <nav id="tabs" aria-label="Playlists"></nav>
+
+  <header id="hero">
+    <div id="hero-cover" class="cover"><svg><use href="#i-note"/></svg></div>
+    <div class="hero-text">
+      <h1 id="view-name">All songs</h1>
+      <div id="view-meta" class="muted"></div>
+    </div>
+  </header>
+
+  <div class="actions">
+    <button id="play-all" class="round accent" aria-label="Play"><svg><use href="#i-play"/></svg></button>
+    <button id="add" class="pill">＋ Songs</button>
+    <button id="add-folder" class="pill">＋ Folder</button>
+    <button id="theme" class="icon"><svg><use href="#i-sun"/></svg></button>
+    <button id="view-menu" class="icon" aria-label="More options"><svg><use href="#i-more"/></svg></button>
+    <input id="files" type="file" accept=".mp3,.mpeg,audio/mpeg" multiple hidden>
+    <input id="folder" type="file" webkitdirectory hidden>
+  </div>
+
+  <input id="search" type="search" placeholder="Search in this list" aria-label="Search">
+  <div id="error" role="alert"></div>
+  <ul id="list"></ul>
+  <p id="empty" class="muted"></p>
+
+  <footer>
+    <div class="now">
+      <div id="now-cover" class="cover small"><svg><use href="#i-note"/></svg></div>
+      <div id="title">Nothing playing</div>
+      <span id="loops" role="status" hidden></span>
+    </div>
+    <div class="seek-row">
+      <span id="elapsed">0:00</span>
+      <input id="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Seek">
+      <span id="total">0:00</span>
+    </div>
+    <div class="controls">
+      <button id="shuffle" class="icon" title="Shuffle" aria-label="Shuffle"><svg><use href="#i-shuffle"/></svg></button>
+      <button id="prev" class="icon" title="Previous" aria-label="Previous"><svg><use href="#i-prev"/></svg></button>
+      <button id="toggle" class="round play" title="Play" aria-label="Play"><svg><use href="#i-play"/></svg></button>
+      <button id="next" class="icon" title="Next" aria-label="Next"><svg><use href="#i-next"/></svg></button>
+      <button id="repeat" class="icon" title="Repeat: off" aria-label="Repeat: off"><svg><use href="#i-repeat"/></svg></button>
+    </div>
+    <label class="volume">
+      <svg><use href="#i-volume"/></svg>
+      <input id="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
+    </label>
+  </footer>
+
+  <dialog id="dialog">
+    <form method="dialog">
+      <h2 id="dialog-title"></h2>
+      <div id="dialog-body"></div>
+      <button class="pill" value="cancel" formnovalidate>Cancel</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

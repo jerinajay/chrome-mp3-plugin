@@ -1,0 +1,26 @@
+# MP3 Player (Chrome extension)
+
+Plays local MP3 files from Chrome's side panel.
+
+## Install
+1. Open `chrome://extensions`
+2. Turn on **Developer mode** (top right)
+3. Click **Load unpacked** and select this folder
+4. Click the extension's toolbar icon to open the player
+
+## Features
+- Add files or a whole folder (with subfolders) using the buttons or drag and drop
+- Create, rename and delete playlists; search within a list
+- A folder added from All songs becomes a playlist named after it
+- Library and playlists are saved in the browser between sessions
+- Keeps playing when the panel is closed
+- Dark and light themes (follows your system until you pick one)
+- Loop counter showing how many times the current song has played through
+- Play/pause, next/previous, seek, volume, shuffle, repeat (all / one)
+- Keyboard media keys
+
+After editing the code, press the reload button on the extension's card.
+
+## Author
+
+Jerin Ajay (jerinajay@gmail.com)
