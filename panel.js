@@ -246,8 +246,22 @@ function confirmDelete(title, message, label, action) {
   $('dialog-cancel').focus(); // Enter should not delete by accident.
 }
 
+function menuItem(name, text, onClick, extra = '') {
+  const el = button(`option menu ${extra}`, undefined, onClick);
+  el.append(icon(name), element('span', '', text));
+  return el;
+}
+
 function option(text, action, extra = '') {
   return button(`option ${extra}`, text, async () => {
+    $('dialog').close();
+    await action();
+  });
+}
+
+// A menu row that closes the dialog before doing its work.
+function closingItem(name, text, action) {
+  return menuItem(name, text, async () => {
     $('dialog').close();
     await action();
   });
@@ -287,21 +301,23 @@ async function addToPlaylist(playlistId, ids) {
 function trackMenu(track) {
   const options = playlists
     .filter((p) => p.id !== viewId && !p.trackIds.includes(track.id))
-    .map((p) => option(`Add to ${p.name}`, async () => {
+    .map((p) => closingItem('plus', `Add to ${p.name}`, async () => {
       await addToPlaylist(p.id, [track.id]);
       await refresh();
     }));
-  options.push(option('Add to new playlist…', () => askName('New playlist', '', (n) => createPlaylist(n, [track.id]))));
+  options.push(closingItem('plus', 'Add to new playlist…', () => askName('New playlist', '', (n) => createPlaylist(n, [track.id]))));
   if (viewId !== null) {
-    options.push(option('Remove from this playlist', async () => {
+    options.push(closingItem('minus', 'Remove from this playlist', async () => {
       const playlist = viewPlaylist();
       await savePlaylist({ ...playlist, trackIds: playlist.trackIds.filter((id) => id !== track.id) });
       await refresh();
     }));
   }
-  options.push(option('Delete from library', async () => {
-    await send('remove', { id: track.id });
-    await refresh();
+  options.push(element('hr', ''), menuItem('trash', 'Delete from library', () => {
+    confirmDelete('Delete song?', `“${track.name}” will be removed from every playlist. The file on your computer is not touched.`, 'Delete', async () => {
+      await send('remove', { id: track.id });
+      await refresh();
+    });
   }, 'danger'));
   openDialog(track.name, ...options);
 }
@@ -309,20 +325,21 @@ function trackMenu(track) {
 function viewMenu() {
   const playlist = viewPlaylist();
   if (!playlist) {
-    return openDialog('All songs', button('option danger', 'Delete all songs and playlists', () => {
+    return openDialog('All songs', menuItem('trash', 'Delete all songs and playlists', () => {
       confirmDelete('Delete everything?', 'All songs and playlists will be removed from this player. Files on your computer are not touched.', 'Delete all', async () => {
         await send('clear');
         await refresh();
       });
-    }));
+    }, 'danger'));
   }
   openDialog(
     playlist.name,
-    option('Rename playlist', () => askName('Rename playlist', playlist.name, async (name) => {
+    closingItem('edit', 'Rename playlist', () => askName('Rename playlist', playlist.name, async (name) => {
       await savePlaylist({ ...playlist, name });
       await refresh();
     })),
-    button('option danger', 'Delete playlist', () => confirmDeletePlaylist(playlist, () => show(null))),
+    element('hr', ''),
+    menuItem('trash', 'Delete playlist', () => confirmDeletePlaylist(playlist, () => show(null)), 'danger'),
   );
 }
 

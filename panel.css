@@ -110,3 +110,8 @@ dialog h2 { margin: 0 0 12px; font-size: 16px; overflow-wrap: anywhere; }
 #dialog-footer .danger { border-color: #d93a41; background: #d93a41; color: #fff; }
 /* The playlist filter stays put while the list scrolls under it. */
 #dialog-body input[type="search"] { position: sticky; top: 0; flex: none; z-index: 1; background: var(--menu); }
+/* Menu rows: icons line up with the dialog title. */
+.option.menu { display: flex; align-items: center; gap: 12px; padding: 10px 8px; margin: 0 -8px; overflow-wrap: anywhere; }
+.option.menu span { min-width: 0; }
+#dialog-body:has(.menu) { margin-inline: -8px; padding-inline: 8px; }
+#dialog-body hr { width: 100%; flex: none; border: 0; border-top: 1px solid var(--border); margin: 6px 0; opacity: .5; }
