@@ -141,16 +141,11 @@ async function refresh() {
   [tracks, playlists] = await Promise.all([getTracks(), getPlaylists()]);
   if (viewId !== null && !viewPlaylist()) viewId = null;
 
-  const tab = (id, name) => {
-    const el = button(`tab${id === viewId ? ' active' : ''}`, name, () => show(id));
-    el.setAttribute('aria-pressed', id === viewId);
-    return el;
-  };
-  $('tabs').replaceChildren(
-    tab(null, 'All songs'),
-    ...playlists.map((p) => tab(p.id, p.name)),
-    button('tab', '＋ New playlist', () => askName('New playlist', '', createPlaylist)),
-  );
+  const all = button(`tab${viewId === null ? ' active' : ''}`, 'All songs', () => show(null));
+  all.setAttribute('aria-pressed', viewId === null);
+  const picker = button(`tab${viewId === null ? '' : ' active'}`, `Playlists (${playlists.length}) ▾`, playlistPicker);
+  picker.setAttribute('aria-haspopup', 'dialog');
+  $('tabs').replaceChildren(all, picker, button('tab new', '＋ New', newPlaylist));
 
   const name = viewPlaylist()?.name ?? 'All songs';
   const list = viewTracks();
@@ -168,10 +163,87 @@ async function show(id) {
   await refresh();
 }
 
-function openDialog(title, ...content) {
+const newPlaylist = () => askName('New playlist', '', createPlaylist);
+
+// A vertical list of every playlist, with a filter once there are more than a few.
+function playlistPicker() {
+  if (!playlists.length) return newPlaylist();
+  const rows = playlists.map((p) => {
+    const count = p.trackIds.filter((id) => tracks.some((t) => t.id === id)).length;
+    const cover = element('span', 'cover small');
+    cover.style.setProperty('--hue', hue(p.name));
+    cover.append(icon('note'));
+    const text = element('span', 'playlist-text');
+    const playing = player.playing && player.playlistId === p.id;
+    text.append(element('span', 'name', p.name),
+      element('span', 'length', `${count} ${count === 1 ? 'song' : 'songs'}${playing ? ' · Playing' : ''}`));
+    const open = option('', () => show(p.id), 'playlist');
+    open.append(cover, text);
+    const action = (name, label, onClick) => {
+      const el = button('icon', undefined, onClick);
+      el.title = label;
+      el.setAttribute('aria-label', `${label} ${p.name}`);
+      el.append(icon(name));
+      return el;
+    };
+    const row = element('div', `playlist-row${p.id === viewId ? ' selected' : ''}`);
+    row.append(open, action('edit', 'Rename', () => renameFromList(p)), action('trash', 'Delete', () => deleteFromList(p)));
+    return row;
+  });
+  const filter = element('input', '');
+  filter.type = 'search';
+  filter.placeholder = 'Find a playlist';
+  filter.setAttribute('aria-label', 'Find a playlist');
+  filter.addEventListener('input', () => {
+    const query = filter.value.trim().toLowerCase();
+    rows.forEach((row, i) => (row.hidden = !playlists[i].name.toLowerCase().includes(query)));
+  });
+  // Enter must not submit the dialog's form, which would close it.
+  filter.addEventListener('keydown', (e) => e.key === 'Enter' && e.preventDefault());
+  openDialog('Your playlists', ...(playlists.length > 6 ? [filter] : []), ...rows);
+  $('dialog-body').querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+}
+
+// Both return to the list afterwards, so several playlists can be tidied in a row.
+function renameFromList(playlist) {
+  askName('Rename playlist', playlist.name, async (name) => {
+    await savePlaylist({ ...(await getPlaylist(playlist.id)), name });
+    await refresh();
+    playlistPicker();
+  });
+}
+
+function confirmDeletePlaylist(playlist, then) {
+  confirmDelete('Delete playlist?', `“${playlist.name}” will be removed. Its songs stay in All songs.`, 'Delete', async () => {
+    await removePlaylist(playlist.id);
+    await then();
+  });
+}
+
+function deleteFromList(playlist) {
+  confirmDeletePlaylist(playlist, async () => {
+    await refresh();
+    if (playlists.length) playlistPicker();
+  });
+}
+
+// "confirm" is the dialog's main button, shown beside Cancel.
+function showDialog(title, content, confirm) {
   $('dialog-title').textContent = title;
   $('dialog-body').replaceChildren(...content);
+  $('dialog-footer').replaceChildren($('dialog-cancel'), ...(confirm ? [confirm] : []));
   if (!$('dialog').open) $('dialog').showModal();
+}
+
+const openDialog = (title, ...content) => showDialog(title, content);
+
+function confirmDelete(title, message, label, action) {
+  const confirm = button('pill danger', label, async () => {
+    $('dialog').close();
+    await action();
+  });
+  showDialog(title, [element('p', 'muted', message)], confirm);
+  $('dialog-cancel').focus(); // Enter should not delete by accident.
 }
 
 function option(text, action, extra = '') {
@@ -197,7 +269,7 @@ function askName(title, value, onSave) {
     e.preventDefault();
     submit();
   });
-  openDialog(title, input, button('accent', 'Save', submit));
+  showDialog(title, [input], button('pill accent', 'Save', submit));
   input.select();
 }
 
@@ -237,10 +309,12 @@ function trackMenu(track) {
 function viewMenu() {
   const playlist = viewPlaylist();
   if (!playlist) {
-    return openDialog('All songs', option('Delete all songs and playlists', async () => {
-      await send('clear');
-      await refresh();
-    }, 'danger'));
+    return openDialog('All songs', button('option danger', 'Delete all songs and playlists', () => {
+      confirmDelete('Delete everything?', 'All songs and playlists will be removed from this player. Files on your computer are not touched.', 'Delete all', async () => {
+        await send('clear');
+        await refresh();
+      });
+    }));
   }
   openDialog(
     playlist.name,
@@ -248,10 +322,7 @@ function viewMenu() {
       await savePlaylist({ ...playlist, name });
       await refresh();
     })),
-    option('Delete playlist (songs stay in All songs)', async () => {
-      await removePlaylist(playlist.id);
-      await show(null);
-    }, 'danger'),
+    button('option danger', 'Delete playlist', () => confirmDeletePlaylist(playlist, () => show(null))),
   );
 }
 

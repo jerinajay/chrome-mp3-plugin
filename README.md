@@ -10,6 +10,7 @@ Plays local MP3 files from Chrome's side panel.
 
 ## Features
 - Add files or a whole folder (with subfolders) using the buttons or drag and drop
+- Playlist picker with covers, song counts and a filter
 - Create, rename and delete playlists; search within a list
 - A folder added from All songs becomes a playlist named after it
 - Library and playlists are saved in the browser between sessions

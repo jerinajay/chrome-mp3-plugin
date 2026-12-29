@@ -36,7 +36,7 @@ svg .line, symbol .line { fill: none; stroke: currentColor; stroke-width: 2; str
 .accent { background: var(--accent); color: #000; }
 .play { background: var(--text); color: var(--bg); width: 36px; height: 36px; }
 
-#tabs { display: flex; gap: 8px; overflow-x: auto; padding: 12px; scrollbar-width: none; }
+#tabs { display: flex; gap: 8px; padding: 12px; }
 .tab { flex: none; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 12px; border-radius: 99px; background: var(--chip); font-size: 13px; }
 .tab:hover { background: var(--hover); }
 .tab.active { background: var(--accent); color: #000; font-weight: 600; }
@@ -95,4 +95,18 @@ dialog h2 { margin: 0 0 12px; font-size: 16px; overflow-wrap: anywhere; }
 .option:hover { background: var(--hover); }
 .option.danger { color: var(--danger); }
 #dialog-body input { padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--chip); color: inherit; font: inherit; margin-bottom: 10px; }
-#dialog-body .accent { color: #000; border-radius: 99px; padding: 8px; font-weight: 700; }
+.option.playlist { display: flex; align-items: center; gap: 10px; padding: 6px 8px; }
+.playlist-text { display: flex; flex-direction: column; min-width: 0; }
+.playlist-row { display: flex; align-items: center; flex: none; border-radius: 6px; padding-right: 2px; }
+.playlist-row:hover { background: var(--hover); }
+.playlist-row.selected { background: var(--chip); }
+.playlist-row .option.playlist { flex: 1; min-width: 0; background: none; }
+.playlist-row.selected .name { color: var(--accent-text); font-weight: 600; }
+.tab.new { margin-left: auto; }
+#dialog-body p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+#dialog-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+#dialog-footer .pill { min-width: 84px; padding: 8px 16px; }
+#dialog-footer .accent { border-color: var(--accent); color: #000; }
+#dialog-footer .danger { border-color: #d93a41; background: #d93a41; color: #fff; }
+/* The playlist filter stays put while the list scrolls under it. */
+#dialog-body input[type="search"] { position: sticky; top: 0; flex: none; z-index: 1; background: var(--menu); }
