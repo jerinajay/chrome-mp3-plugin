@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "MP3 Player",
-  "version": "1.1.3",
-  "description": "Play your local MP3 files, with a saved playlist and background playback.",
+  "version": "1.2.0",
+  "description": "Play your local MP3 files or internet radio stations, with background playback.",
   "minimum_chrome_version": "123",
   "permissions": ["offscreen", "sidePanel"],
   "background": { "service_worker": "background.js" },

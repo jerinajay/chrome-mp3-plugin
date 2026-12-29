@@ -4,14 +4,16 @@ import {
   getTrack, getTracks, removeTrack, clearTracks,
   getPlaylist, getPlaylists, savePlaylist, clearPlaylists,
 } from './db.js';
+import { countClick } from './radio.js';
 
 const audio = document.getElementById('audio');
 const saved = JSON.parse(localStorage.getItem('state') || '{}');
-const state = { playlistId: null, currentId: null, loops: 0, position: 0, volume: 1, shuffle: false, repeat: 'off', ...saved };
+const state = { mode: 'offline', station: null, stations: [], playlistId: null, currentId: null, loops: 0, position: 0, volume: 1, shuffle: false, repeat: 'off', ...saved };
 
 let loadedId = null;
 let objectUrl = null;
 let error = '';
+let liveId = null; // the radio station connected to the audio element
 let history = []; // previously played ids, for "previous" and shuffle
 audio.volume = state.volume;
 
@@ -19,6 +21,9 @@ const save = () => localStorage.setItem('state', JSON.stringify(state));
 
 function snapshot() {
   return {
+    mode: state.mode,
+    station: state.station,
+    buffering: liveId !== null && !audio.paused && audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA,
     currentId: state.currentId,
     playlistId: state.playlistId,
     loops: state.loops, // times the current song has played through in a row
@@ -42,6 +47,37 @@ function unload() {
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   objectUrl = null;
   loadedId = null;
+  liveId = null;
+}
+
+// A live stream reconnects on every play, so resuming is never behind the broadcast.
+// Not awaited: a slow station must not hold up the next command.
+function tune(station) {
+  unload();
+  error = '';
+  state.station = station;
+  save();
+  if (!station) return;
+  liveId = station.id;
+  audio.src = station.url;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: station.name, artist: 'Live radio' });
+  audio.play().catch((err) => {
+    if (err.name !== 'AbortError') failed();
+  });
+}
+
+function failed() {
+  unload(); // also clears liveId, so this reports once
+  error = 'This station could not be played. Try another.';
+  broadcast();
+}
+
+function stepStation(direction) {
+  const { stations, station } = state;
+  if (!stations.length) return;
+  const index = stations.findIndex((s) => s.id === station?.id);
+  const next = index < 0 ? 0 : (index + direction + stations.length) % stations.length;
+  tune(stations[next]);
 }
 
 async function load(id, startAt = 0) {
@@ -76,6 +112,7 @@ async function queueIds() {
 }
 
 async function play(id = state.currentId) {
+  if (state.mode === 'online') return liveId === null ? tune(state.station) : undefined;
   if (id === null) id = (await queueIds())[0] ?? null;
   if (id === null) return;
   if (id !== loadedId && !(await load(id, id === state.currentId ? state.position : 0))) return;
@@ -87,6 +124,7 @@ async function play(id = state.currentId) {
 }
 
 async function step(direction, automatic = false) {
+  if (state.mode === 'online') return stepStation(direction);
   const ids = await queueIds();
   if (!ids.length) return;
   const index = ids.indexOf(state.currentId);
@@ -115,8 +153,24 @@ async function step(direction, automatic = false) {
   await play(next);
 }
 
+// Stops the sound; a live stream is also disconnected.
+const pause = () => (liveId === null ? audio.pause() : unload());
+
 const commands = {
   get: () => {},
+  mode: (m) => {
+    if (m.mode === state.mode) return;
+    unload(); // the saved song and position stay for the way back
+    error = '';
+    state.mode = m.mode;
+    save();
+  },
+  radio: (m) => {
+    state.mode = 'online';
+    state.stations = m.stations;
+    tune(m.station);
+    countClick(m.station.id);
+  },
   play: (m) => {
     if (m.playlistId !== undefined && m.playlistId !== state.playlistId) {
       state.playlistId = m.playlistId;
@@ -126,7 +180,7 @@ const commands = {
     if (m.id !== undefined && m.id !== state.currentId && state.currentId !== null) history.push(state.currentId);
     return play(m.id);
   },
-  toggle: () => (audio.paused ? play() : audio.pause()),
+  toggle: () => (audio.paused ? play() : pause()),
   next: () => step(1),
   prev: () => step(-1),
   seek: async (m) => {
@@ -191,8 +245,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   return true;
 });
 
+audio.addEventListener('error', () => liveId !== null && failed());
+
 audio.addEventListener('ended', () =>
   enqueue(async () => {
+    if (liveId !== null) return failed();
     state.loops += 1;
     save();
     if (state.repeat === 'one') await audio.play();
@@ -212,7 +269,7 @@ audio.addEventListener('timeupdate', () => {
   broadcast();
 });
 
-for (const event of ['play', 'pause', 'durationchange']) {
+for (const event of ['play', 'pause', 'durationchange', 'waiting', 'playing']) {
   audio.addEventListener(event, () => {
     if (loadedId !== null) save();
     broadcast();
@@ -222,7 +279,7 @@ for (const event of ['play', 'pause', 'durationchange']) {
 // Keyboard media keys and the OS "now playing" controls.
 const media = {
   play: () => play(),
-  pause: () => audio.pause(),
+  pause,
   nexttrack: () => step(1),
   previoustrack: () => step(-1),
 };

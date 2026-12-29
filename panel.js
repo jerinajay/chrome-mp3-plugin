@@ -1,6 +1,7 @@
 import {
   addTrack, getTracks, getPlaylists, getPlaylist, savePlaylist, removePlaylist,
 } from './db.js';
+import { searchStations, getLanguages, getCountries } from './radio.js';
 
 const $ = (id) => document.getElementById(id);
 const AUDIO_FILE = /\.(mp3|mpeg)$/i; // some apps save MP3 audio as .mpeg
@@ -9,6 +10,9 @@ let playlists = [];
 let viewId = null; // the playlist on screen; null is the whole library
 let player = { currentId: null, playlistId: null, playing: false };
 let seeking = false;
+let shownMode = 'offline';
+let stations = []; // the radio search results on screen
+let searchNumber = 0; // so a slow, outdated search cannot replace a newer one
 
 async function send(cmd, data = {}) {
   const ready = await chrome.runtime.sendMessage({ type: 'ensure-offscreen' });
@@ -35,7 +39,9 @@ function fill(range) {
 
 function render(state) {
   if (!state) return;
+  if (player.error && !state.error) $('error').textContent = '';
   player = state;
+  if (state.mode !== shownMode) showMode(state.mode);
   const label = state.playing ? 'Pause' : 'Play';
   setIcon($('toggle'), label.toLowerCase());
   $('toggle').title = label;
@@ -59,15 +65,24 @@ function render(state) {
   $('repeat').setAttribute('aria-label', $('repeat').title);
   // Shown once a song has looped; a single play-through without repeat is not a loop.
   const looped = state.loops > 1 || (state.loops === 1 && state.repeat !== 'off');
-  $('loops').hidden = !looped;
+  const online = state.mode === 'online';
+  $('live').hidden = !online || !state.station;
+  $('live').textContent = state.buffering ? 'Connecting…' : 'LIVE';
+  $('loops').hidden = online || !looped;
   if (looped) $('loops').textContent = `Played ${state.loops}×`;
   highlight();
 }
 
 function highlight() {
   const current = tracks.find((t) => t.id === player.currentId);
-  $('title').textContent = current?.name ?? 'Nothing playing';
-  $('now-cover').style.setProperty('--hue', current ? hue(current.name) : 260);
+  const now = shownMode === 'online' ? player.station : current;
+  $('title').textContent = now?.name ?? 'Nothing playing';
+  $('now-cover').style.setProperty('--hue', now ? hue(now.name) : 260);
+  for (const li of $('stations').children) {
+    const active = li.dataset.id === player.station?.id;
+    li.classList.toggle('current', active);
+    li.classList.toggle('playing', active && player.playing);
+  }
   for (const li of $('list').children) {
     const active = Number(li.dataset.id) === player.currentId;
     li.classList.toggle('current', active);
@@ -99,21 +114,25 @@ function icon(name) {
   return t.content.firstChild;
 }
 
-function trackRow(track, index) {
-  const li = element('li', '');
-  li.dataset.id = track.id;
-
+// The number that turns into moving bars while its row plays.
+function rowNumber(index) {
   const number = element('span', 'number');
   const bars = element('span', 'bars');
   bars.append(element('i', ''), element('i', ''), element('i', ''));
   number.append(element('span', '', index + 1), bars);
+  return number;
+}
+
+function trackRow(track, index) {
+  const li = element('li', '');
+  li.dataset.id = track.id;
 
   const cover = element('span', 'cover small');
   cover.style.setProperty('--hue', hue(track.name));
   cover.append(icon('note'));
 
   const row = button('row', undefined, () => send('play', { id: track.id, playlistId: viewId }));
-  row.append(number, cover, element('span', 'name', track.name),
+  row.append(rowNumber(index), cover, element('span', 'name', track.name),
     element('span', 'length', track.duration ? format(track.duration) : ''));
 
   const more = button('icon', undefined, () => trackMenu(track));
@@ -136,6 +155,144 @@ function renderList() {
   highlight();
 }
 
+function stationRow(station, index) {
+  const li = element('li', '');
+  li.dataset.id = station.id;
+  const cover = element('span', 'cover small');
+  cover.style.setProperty('--hue', hue(station.name));
+  cover.append(icon('note'));
+  const text = element('span', 'playlist-text station-text');
+  text.append(element('span', 'name', station.name), element('span', 'length name', station.info));
+  const row = button('row', undefined, () => playStation(station));
+  row.title = station.name;
+  row.append(rowNumber(index), cover, text);
+  li.append(row);
+  return li;
+}
+
+function playStation(station) {
+  $('error').textContent = '';
+  send('radio', { station, stations: stations.map(({ id, name, url }) => ({ id, name, url })) });
+}
+
+const filters = { language: '', countrycode: '', ...JSON.parse(localStorage.getItem('radio-filters') || '{}') };
+
+async function loadStations() {
+  const number = ++searchNumber;
+  stations = [];
+  $('stations').replaceChildren();
+  $('station-status').textContent = 'Loading stations…';
+  let found;
+  try {
+    found = await searchStations({ ...filters, name: $('station-search').value.trim() });
+  } catch {
+    if (number !== searchNumber) return;
+    $('station-status').textContent = 'Could not reach Radio Browser. Check your connection. ';
+    $('station-status').append(button('pill', 'Retry', openRadio));
+    return;
+  }
+  if (number !== searchNumber) return;
+  stations = found;
+  $('stations').replaceChildren(...stations.map(stationRow));
+  $('station-status').textContent = stations.length ? '' : 'No stations match these filters.';
+  highlight();
+}
+
+// The two searchable filters. "choices" holds [value, label] pairs once loaded.
+const pickers = {
+  language: { key: 'language', title: 'Language', any: 'Any language', choices: [] },
+  country: { key: 'countrycode', title: 'Country', any: 'Any country', choices: [] },
+};
+
+function labelFilters() {
+  for (const [id, { key, title, any, choices }] of Object.entries(pickers)) {
+    const label = choices.find(([value]) => value === filters[key])?.[1] ?? (filters[key] || any);
+    $(id).textContent = label;
+    $(id).setAttribute('aria-label', `${title}: ${label}`);
+  }
+}
+
+let choicesLoading = null;
+
+function loadChoices() {
+  choicesLoading ??= Promise.all([getLanguages(), getCountries()]).then(([languages, countries]) => {
+    // Rare language tags are mostly typos.
+    pickers.language.choices = languages
+      .filter((l) => l.stationcount >= 5 && l.name)
+      .map((l) => [l.name, l.name.replace(/(^|\s)\p{L}/gu, (c) => c.toUpperCase())]);
+    const byCode = new Map(countries.filter((c) => c.iso_3166_1 && c.name).map((c) => [c.iso_3166_1, c.name]));
+    pickers.country.choices = [...byCode].sort((a, b) => a[1].localeCompare(b[1]));
+    labelFilters();
+  }).catch(() => (choicesLoading = null)); // try again next time
+  return choicesLoading;
+}
+
+function choose(key, value) {
+  filters[key] = value;
+  localStorage.setItem('radio-filters', JSON.stringify(filters));
+  labelFilters();
+  loadStations();
+}
+
+async function filterPicker(id) {
+  const { key, title, any, choices: before } = pickers[id];
+  if (!before.length) {
+    openDialog(title, element('p', 'muted', 'Loading…'));
+    await loadChoices();
+    if (!$('dialog').open) return; // cancelled while loading
+  }
+  const { choices } = pickers[id];
+  if (!choices.length) return openDialog(title, element('p', 'muted', 'Could not load the list. Check your connection.'));
+
+  const rows = [['', any], ...choices].map(([value, label]) => {
+    const row = option(label, () => choose(key, value), value === filters[key] ? 'chosen' : '');
+    if (value === filters[key]) row.setAttribute('aria-current', 'true');
+    return row;
+  });
+  const search = element('input', '');
+  search.type = 'search';
+  search.placeholder = `Search ${title.toLowerCase()}`;
+  search.setAttribute('aria-label', search.placeholder);
+  const none = element('p', 'muted', 'No matches.');
+  none.hidden = true;
+  search.addEventListener('input', () => {
+    const query = search.value.trim().toLowerCase();
+    for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(query);
+    none.hidden = rows.some((row) => !row.hidden);
+  });
+  // Enter picks the first match.
+  search.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (search.value.trim()) rows.find((row) => !row.hidden)?.click();
+  });
+  openDialog(title, search, ...rows, none);
+  search.focus();
+  $('dialog-body').querySelector('.chosen')?.scrollIntoView({ block: 'center' });
+}
+
+function openRadio() {
+  labelFilters();
+  loadChoices();
+  loadStations();
+}
+
+// Nothing is requested from the internet until online mode is opened.
+function showMode(mode) {
+  shownMode = mode;
+  const online = mode === 'online';
+  document.body.classList.toggle('online', online);
+  $('offline').hidden = online;
+  $('tabs').hidden = online;
+  $('station-search').hidden = !online;
+  $('online').hidden = !online;
+  $('mode-offline').setAttribute('aria-pressed', !online);
+  $('mode-online').setAttribute('aria-pressed', online);
+  $('error').textContent = '';
+  if (online) openRadio();
+  highlight();
+}
+
 // Reloads the library and playlists, then redraws everything.
 async function refresh() {
   [tracks, playlists] = await Promise.all([getTracks(), getPlaylists()]);
@@ -143,9 +300,13 @@ async function refresh() {
 
   const all = button(`tab${viewId === null ? ' active' : ''}`, 'All songs', () => show(null));
   all.setAttribute('aria-pressed', viewId === null);
-  const picker = button(`tab${viewId === null ? '' : ' active'}`, `Playlists (${playlists.length}) ▾`, playlistPicker);
+  const picker = button(`tab${viewId === null ? '' : ' active'}`, 'Playlists ▾', playlistPicker);
   picker.setAttribute('aria-haspopup', 'dialog');
-  $('tabs').replaceChildren(all, picker, button('tab new', '＋ New', newPlaylist));
+  picker.title = `${playlists.length} ${playlists.length === 1 ? 'playlist' : 'playlists'}`;
+  const add = button('tab new', '＋', newPlaylist);
+  add.title = 'New playlist';
+  add.setAttribute('aria-label', add.title);
+  $('tabs').replaceChildren(all, picker, add);
 
   const name = viewPlaylist()?.name ?? 'All songs';
   const list = viewTracks();
@@ -452,6 +613,16 @@ $('theme').addEventListener('click', () => {
 systemDark.addEventListener('change', applyTheme);
 applyTheme();
 
+for (const mode of ['offline', 'online']) {
+  $(`mode-${mode}`).addEventListener('click', () => send('mode', { mode }));
+}
+for (const id of Object.keys(pickers)) $(id).addEventListener('click', () => filterPicker(id));
+let typing;
+$('station-search').addEventListener('input', () => {
+  clearTimeout(typing);
+  typing = setTimeout(loadStations, 400);
+});
+
 $('view-menu').addEventListener('click', viewMenu);
 $('search').addEventListener('input', renderList);
 $('play-all').addEventListener('click', () => {
@@ -462,7 +633,11 @@ $('play-all').addEventListener('click', () => {
   send('play', { id: start.id, playlistId: viewId });
 });
 
-for (const cmd of ['toggle', 'next', 'prev', 'shuffle', 'repeat']) {
+$('toggle').addEventListener('click', () => {
+  if (shownMode === 'online' && !player.station) return void (stations.length && playStation(stations[0]));
+  send('toggle');
+});
+for (const cmd of ['next', 'prev', 'shuffle', 'repeat']) {
   $(cmd).addEventListener('click', () => send(cmd));
 }
 $('volume').addEventListener('input', (e) => {
@@ -481,7 +656,7 @@ $('seek').addEventListener('change', async (e) => {
 
 addEventListener('dragover', (e) => {
   e.preventDefault();
-  document.body.classList.add('dragging');
+  if (shownMode === 'offline') document.body.classList.add('dragging');
 });
 addEventListener('dragleave', (e) => {
   if (!e.relatedTarget) document.body.classList.remove('dragging');
@@ -489,6 +664,7 @@ addEventListener('dragleave', (e) => {
 addEventListener('drop', async (e) => {
   e.preventDefault();
   document.body.classList.remove('dragging');
+  if (shownMode === 'online') return;
   // Entries must be read before the first await, while the drop data is still available.
   const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry()).filter(Boolean);
   const files = [];

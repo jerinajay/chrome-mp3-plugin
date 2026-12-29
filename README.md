@@ -1,6 +1,6 @@
 # MP3 Player (Chrome extension)
 
-Plays local MP3 files from Chrome's side panel.
+Plays local MP3 files and internet radio from Chrome's side panel.
 
 ## Install
 1. Open `chrome://extensions`
@@ -9,6 +9,8 @@ Plays local MP3 files from Chrome's side panel.
 4. Click the extension's toolbar icon to open the player
 
 ## Features
+- My Music / Radio switch at the top
+- Radio mode plays live stations from [Radio Browser](https://www.radio-browser.info), filtered by language, country and station name, with searchable language and country lists
 - Add files or a whole folder (with subfolders) using the buttons or drag and drop
 - Playlist picker with covers, song counts and a filter
 - Create, rename and delete playlists; search within a list
