@@ -16,6 +16,12 @@ async function ensureOffscreen() {
   await creating;
 }
 
+// Keyboard shortcuts from the manifest; each name matches a player command.
+chrome.commands.onCommand.addListener(async (cmd) => {
+  await ensureOffscreen();
+  await chrome.runtime.sendMessage({ target: 'offscreen', cmd });
+});
+
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg.type !== 'ensure-offscreen') return;
   ensureOffscreen().then(

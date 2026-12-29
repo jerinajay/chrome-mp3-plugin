@@ -18,6 +18,7 @@ Plays local MP3 files from Chrome's side panel.
 - Loop counter showing how many times the current song has played through
 - Play/pause, next/previous, seek, volume, shuffle, repeat (all / one)
 - Keyboard media keys
+- Shortcuts: Alt+Shift+P play/pause, Alt+Shift+N next, Alt+Shift+B previous (Option+Shift on Mac); change them at `chrome://extensions/shortcuts`
 
 After editing the code, press the reload button on the extension's card.
 
