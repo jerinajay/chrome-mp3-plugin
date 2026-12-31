@@ -12,6 +12,7 @@ Plays local MP3, FLAC, WAV and OGG files, internet radio and YouTube links from 
 - My Music / Radio / YouTube switch at the top
 - YouTube mode keeps its own links and playlists and plays them in a pinned YouTube tab, so sound continues while you use other tabs. Keep that tab open. It opens in front the first time so Chrome allows playback
 - Radio mode plays live stations from [Radio Browser](https://www.radio-browser.info), filtered by language, country and station name, with searchable language and country lists
+- Mount a folder to play its songs straight from disk without copying them; rescan or unmount it from its ⋯ menu
 - Add files or a whole folder (with subfolders) using the buttons or drag and drop
 - Playlist picker with covers, song counts and a filter
 - Create, rename and delete playlists; search within a list

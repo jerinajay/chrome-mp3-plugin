@@ -2,7 +2,7 @@
 // Chrome closes this document after about 30s of silence; saved state lets it resume.
 import {
   getTrack, getTracks, saveTrack, removeTrack,
-  getPlaylist, getPlaylists, savePlaylist, removePlaylist,
+  getPlaylist, getPlaylists, savePlaylist, removePlaylist, getFolder, clearFolders,
 } from './db.js';
 import { countClick } from './radio.js';
 
@@ -99,6 +99,23 @@ function stepStation(direction) {
   tune(stations[next]);
 }
 
+// A song in a mounted folder is read from disk each time it is loaded.
+async function mountedFile({ folder, path }) {
+  const { handle } = (await getFolder(folder)) ?? {};
+  // Only the side panel can ask for access again, since that needs a click.
+  if ((await handle?.queryPermission({ mode: 'read' })) !== 'granted') {
+    throw new Error('Open the player and click a song to allow access to the folder again.');
+  }
+  try {
+    let dir = handle;
+    const names = path.split('/');
+    for (const name of names.slice(0, -1)) dir = await dir.getDirectoryHandle(name);
+    return await (await dir.getFileHandle(names.at(-1))).getFile();
+  } catch {
+    throw new Error('This file was moved or deleted. Rescan the folder.');
+  }
+}
+
 async function load(id, startAt = 0) {
   const track = await getTrack(id);
   unload();
@@ -113,7 +130,16 @@ async function load(id, startAt = 0) {
     state.youtube = track.youtubeId;
     state.ytDuration = track.duration;
   } else {
-    objectUrl = URL.createObjectURL(track.blob);
+    let file = track.blob;
+    if (track.folder) {
+      try {
+        file = await mountedFile(track);
+      } catch (err) {
+        error = err.message;
+        return false;
+      }
+    }
+    objectUrl = URL.createObjectURL(file);
     audio.src = objectUrl;
     audio.currentTime = startAt;
   }
@@ -252,12 +278,12 @@ const commands = {
     save();
   },
   remove: async (m) => {
-    await removeTrack(m.id);
+    for (const id of m.ids) await removeTrack(id);
     for (const playlist of await getPlaylists()) {
-      if (!playlist.trackIds.includes(m.id)) continue;
-      await savePlaylist({ ...playlist, trackIds: playlist.trackIds.filter((id) => id !== m.id) });
+      const trackIds = playlist.trackIds.filter((id) => !m.ids.includes(id));
+      if (trackIds.length < playlist.trackIds.length) await savePlaylist({ ...playlist, trackIds });
     }
-    if (m.id === state.currentId) forgetCurrent();
+    if (m.ids.includes(state.currentId)) forgetCurrent();
   },
   // Removes this mode's songs and playlists, leaving the other mode's alone.
   clear: async () => {
@@ -265,6 +291,7 @@ const commands = {
     for (const playlist of await getPlaylists()) {
       if (Boolean(playlist.youtube) === (state.mode === 'youtube')) await removePlaylist(playlist.id);
     }
+    if (state.mode !== 'youtube') await clearFolders();
     state.playlistId = null;
     forgetCurrent();
   },

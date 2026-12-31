@@ -1,8 +1,8 @@
 // Track storage in IndexedDB, shared by the panel and the audio document.
 const open = new Promise((resolve, reject) => {
-  const req = indexedDB.open('mp3-player', 2);
+  const req = indexedDB.open('mp3-player', 3);
   req.onupgradeneeded = () => {
-    for (const name of ['tracks', 'playlists']) {
+    for (const name of ['tracks', 'playlists', 'folders']) {
       if (!req.result.objectStoreNames.contains(name)) {
         req.result.createObjectStore(name, { keyPath: 'id', autoIncrement: true });
       }
@@ -34,3 +34,10 @@ export const getPlaylist = (id) => run('readonly', (s) => s.get(id), 'playlists'
 export const savePlaylist = (playlist) => run('readwrite', (s) => s.put(playlist), 'playlists');
 export const removePlaylist = (id) => run('readwrite', (s) => s.delete(id), 'playlists');
 export const clearPlaylists = () => run('readwrite', (s) => s.clear(), 'playlists');
+
+// Mounted folders: a directory handle each. Their songs are read from disk, not copied.
+export const getFolders = () => run('readonly', (s) => s.getAll(), 'folders');
+export const getFolder = (id) => run('readonly', (s) => s.get(id), 'folders');
+export const saveFolder = (folder) => run('readwrite', (s) => s.put(folder), 'folders');
+export const removeFolder = (id) => run('readwrite', (s) => s.delete(id), 'folders');
+export const clearFolders = () => run('readwrite', (s) => s.clear(), 'folders');

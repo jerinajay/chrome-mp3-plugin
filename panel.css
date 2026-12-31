@@ -67,8 +67,12 @@ body.online { padding-bottom: 140px; }
 #hero-cover svg { width: 46px; height: 46px; }
 .hero-text { min-width: 0; }
 h1 { margin: 0 0 4px; font-size: 26px; line-height: 1.15; letter-spacing: -.02em; overflow-wrap: anywhere; }
-.actions { flex-wrap: wrap; display: flex; align-items: center; gap: 8px; padding: 8px 14px; }
-#view-menu { margin-left: auto; }
+.actions { display: flex; align-items: center; gap: 8px; padding: 10px 14px; }
+/* Play and Add share the row equally; the menu button is a circle of the same height. */
+.action { display: flex; flex: 1; min-width: 0; justify-content: center; align-items: center; gap: 8px; height: 42px; border-radius: 99px; background: var(--chip); font-weight: 600; white-space: nowrap; }
+.action:hover { filter: brightness(1.1); }
+.action.accent { background: var(--accent); }
+.actions .icon { width: 42px; height: 42px; flex: none; border-radius: 50%; background: var(--chip); }
 #search { display: block; width: calc(100% - 28px); margin: 4px 14px 8px; padding: 8px 12px; border: 0; border-radius: 6px; background: var(--chip); color: inherit; font: inherit; }
 #error { color: var(--danger); padding: 0 14px; overflow-wrap: anywhere; }
 
@@ -139,3 +143,20 @@ dialog h2 { margin: 0 0 12px; font-size: 16px; overflow-wrap: anywhere; }
 .option.menu span { min-width: 0; }
 #dialog-body:has(.menu) { margin-inline: -8px; padding-inline: 8px; }
 #dialog-body hr { width: 100%; flex: none; border: 0; border-top: 1px solid var(--border); margin: 6px 0; opacity: .5; }
+/* Everything in the top row is 32px tall, with its label centred. */
+#mode { height: 32px; align-items: center; }
+#tabs { align-items: center; }
+#tabs .tab { height: 32px; line-height: 32px; padding-block: 0; text-align: center; }
+#tabs .tab.new { width: 32px; padding: 0; font-size: 16px; }
+#theme { height: 32px; }
+/* Same side margins as the cover and buttons underneath. */
+.topbar { padding-inline: 14px; }
+/* The playlist dropdown takes the spare width: the name, then the arrow at the far end. */
+#tabs .tab:first-child { flex: none; }
+#tabs .tab.picker { display: flex; flex: 1; align-items: center; gap: 6px; max-width: none; padding: 0 9px; border: 1px solid var(--border); background: var(--chip); text-align: left; }
+#tabs .tab.picker.active { border-color: var(--accent); background: var(--chip); color: var(--accent-text); }
+.picker span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.picker svg { width: 15px; height: 15px; }
+#volume-button { display: flex; align-items: center; justify-content: flex-end; gap: 2px; width: 38px; }
+#volume-button svg { width: 16px; height: 16px; }
+#volume-level { min-width: 3ch; text-align: left; font-size: 9px; font-variant-numeric: tabular-nums; }

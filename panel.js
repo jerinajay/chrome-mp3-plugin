@@ -1,5 +1,6 @@
 import {
   addTrack, getTracks, getPlaylists, getPlaylist, savePlaylist, removePlaylist,
+  getFolders, saveFolder, removeFolder,
 } from './db.js';
 import { searchStations, getLanguages, getCountries } from './radio.js';
 
@@ -8,6 +9,7 @@ const AUDIO_FILE = /\.(mp3|mpeg|flac|wav|ogg)$/i; // some apps save MP3 audio as
 let tracks = []; // this mode's songs
 let playlists = [];
 const views = {}; // the playlist each mode was left on
+let folders = []; // mounted folders
 let viewId = null; // the playlist on screen; null is the whole library
 let player = { currentId: null, playlistId: null, playing: false };
 let seeking = false;
@@ -38,6 +40,9 @@ function fill(range) {
   range.style.setProperty('--fill', `${(Number(range.value) / max) * 100}%`);
 }
 
+// The small number under the speaker button.
+const showLevel = (value) => ($('volume-level').textContent = Math.round(value * 100));
+
 function render(state) {
   if (!state) return;
   if (player.error && !state.error) $('error').textContent = '';
@@ -58,6 +63,7 @@ function render(state) {
     fill($('seek'));
   }
   $('volume').value = state.volume;
+  showLevel(state.volume);
   fill($('volume'));
   // Left alone while being typed in.
   if (document.activeElement !== $('volume-number')) $('volume-number').value = Math.round(state.volume * 100);
@@ -99,7 +105,7 @@ function highlight() {
   }
   const playingThis = player.playing && player.playlistId === viewId;
   setIcon($('play-all'), playingThis ? 'pause' : 'play');
-  $('play-all').setAttribute('aria-label', playingThis ? 'Pause' : 'Play');
+  $('play-all').querySelector('span').textContent = playingThis ? 'Pause' : 'Play';
 }
 
 function element(tag, className, text) {
@@ -140,7 +146,7 @@ function trackRow(track, index) {
   cover.style.setProperty('--hue', hue(track.name));
   cover.append(icon('note'));
 
-  const row = button('row', undefined, () => send('play', { id: track.id, playlistId: viewId }));
+  const row = button('row', undefined, () => playTrack(track, viewId));
   row.append(rowNumber(index), cover, element('span', 'name', track.name),
     element('span', 'length', track.duration ? format(track.duration) : ''));
 
@@ -292,7 +298,7 @@ function showMode(mode) {
   shownMode = mode;
   const online = mode === 'online';
   const youtube = mode === 'youtube';
-  for (const id of ['add', 'add-folder']) $(id).hidden = youtube;
+  $('add').hidden = youtube;
   $('add-link').hidden = !youtube;
   if ($('dialog').open) $('dialog').close();
   document.body.classList.toggle('online', online);
@@ -315,15 +321,19 @@ function showMode(mode) {
 
 // Reloads the library and playlists, then redraws everything.
 async function refresh() {
-  const [allTracks, allPlaylists] = await Promise.all([getTracks(), getPlaylists()]);
+  const [allTracks, allPlaylists, allFolders] = await Promise.all([getTracks(), getPlaylists(), getFolders()]);
+  folders = allFolders;
   const youtube = shownMode === 'youtube';
   tracks = allTracks.filter((t) => Boolean(t.youtubeId) === youtube);
   playlists = allPlaylists.filter((p) => Boolean(p.youtube) === youtube);
   if (viewId !== null && !viewPlaylist()) viewId = null;
 
-  const all = button(`tab${viewId === null ? ' active' : ''}`, 'All songs', () => show(null));
+  const all = button(`tab${viewId === null ? ' active' : ''}`, 'All', () => show(null));
+  all.title = 'All songs';
   all.setAttribute('aria-pressed', viewId === null);
-  const picker = button(`tab${viewId === null ? '' : ' active'}`, 'Playlists ▾', playlistPicker);
+  // Names the playlist on screen, so the button says where you are.
+  const picker = button(`tab picker${viewId === null ? '' : ' active'}`, undefined, playlistPicker);
+  picker.append(element('span', '', viewPlaylist()?.name ?? 'Playlists'), icon('down'));
   picker.setAttribute('aria-haspopup', 'dialog');
   picker.title = `${playlists.length} ${playlists.length === 1 ? 'playlist' : 'playlists'}`;
   const add = button('tab new', '＋', newPlaylist);
@@ -335,7 +345,10 @@ async function refresh() {
   const list = viewTracks();
   const minutes = Math.round(list.reduce((sum, t) => sum + (t.duration || 0), 0) / 60);
   $('view-name').textContent = name;
-  $('view-meta').textContent = `${list.length} ${list.length === 1 ? 'song' : 'songs'} · ${minutes} min`;
+  // The folder keeps its own name even if the playlist is renamed. Chrome does not reveal the full path.
+  const mounted = folders.find((f) => f.id === viewPlaylist()?.folder);
+  $('hero-cover').querySelector('use').setAttribute('href', mounted ? '#i-folder' : '#i-note');
+  $('view-meta').textContent = `${mounted ? `Mounted folder “${mounted.handle.name}” · ` : ''}${list.length} ${list.length === 1 ? 'song' : 'songs'} · ${minutes} min`;
   document.body.style.setProperty('--hue', viewId === null ? 260 : hue(name));
   renderList();
 }
@@ -356,11 +369,11 @@ function playlistPicker() {
     const count = p.trackIds.filter((id) => tracks.some((t) => t.id === id)).length;
     const cover = element('span', 'cover small');
     cover.style.setProperty('--hue', hue(p.name));
-    cover.append(icon('note'));
+    cover.append(icon(p.folder ? 'folder' : 'note'));
     const text = element('span', 'playlist-text');
     const playing = player.playing && player.playlistId === p.id;
     text.append(element('span', 'name', p.name),
-      element('span', 'length', `${count} ${count === 1 ? 'song' : 'songs'}${playing ? ' · Playing' : ''}`));
+      element('span', 'length', `${p.folder ? 'Mounted folder · ' : ''}${count} ${count === 1 ? 'song' : 'songs'}${playing ? ' · Playing' : ''}`));
     const open = option('', () => show(p.id), 'playlist');
     open.append(cover, text);
     const action = (name, label, onClick) => {
@@ -398,6 +411,7 @@ function renameFromList(playlist) {
 }
 
 function confirmDeletePlaylist(playlist, then) {
+  if (playlist.folder) return confirmUnmount(playlist, then);
   confirmDelete('Delete playlist?', `“${playlist.name}” will be removed. Its songs stay in All songs.`, 'Delete', async () => {
     await removePlaylist(playlist.id);
     await then();
@@ -498,8 +512,8 @@ function trackMenu(track) {
     }));
   }
   options.push(element('hr', ''), menuItem('trash', 'Delete from library', () => {
-    confirmDelete('Delete song?', `“${track.name}” will be removed from every playlist.${track.youtubeId ? '' : ' The file on your computer is not touched.'}`, 'Delete', async () => {
-      await send('remove', { id: track.id });
+    confirmDelete('Delete song?', `“${track.name}” will be removed from every playlist.${track.youtubeId ? '' : track.folder ? ' The file stays on your computer, and Rescan folder brings the song back.' : ' The file on your computer is not touched.'}`, 'Delete', async () => {
+      await send('remove', { ids: [track.id] });
       await refresh();
     });
   }, 'danger'));
@@ -518,12 +532,13 @@ function viewMenu() {
   }
   openDialog(
     playlist.name,
+    ...(playlist.folder ? [closingItem('repeat', 'Rescan folder', () => rescan(playlist))] : []),
     closingItem('edit', 'Rename playlist', () => askName('Rename playlist', playlist.name, async (name) => {
       await savePlaylist({ ...playlist, name });
       await refresh();
     })),
     element('hr', ''),
-    menuItem('trash', 'Delete playlist', () => confirmDeletePlaylist(playlist, () => show(null)), 'danger'),
+    menuItem('trash', playlist.folder ? 'Unmount folder' : 'Delete playlist', () => confirmDeletePlaylist(playlist, () => show(null)), 'danger'),
   );
 }
 
@@ -640,6 +655,102 @@ function askLinks() {
   input.focus();
 }
 
+// Chrome may drop folder access after a restart. Asking again only works straight after a click.
+async function allowed(track) {
+  const handle = folders.find((f) => f.id === track?.folder)?.handle;
+  if (!handle) return true;
+  if ((await handle.queryPermission({ mode: 'read' })) === 'granted') return true;
+  if ((await handle.requestPermission({ mode: 'read' })) === 'granted') return true;
+  $('error').textContent = 'Access to the folder is needed to play its songs.';
+  return false;
+}
+
+async function playTrack(track, playlistId) {
+  if (!(await allowed(track))) return;
+  $('error').textContent = '';
+  await send('play', { id: track.id, playlistId });
+}
+
+// The audio files in a folder and its subfolders, as [path, file handle] pairs in path order.
+async function audioIn(dir, prefix = '') {
+  const found = [];
+  for await (const [name, handle] of dir.entries()) {
+    if (handle.kind === 'directory') found.push(...(await audioIn(handle, `${prefix}${name}/`)));
+    else if (AUDIO_FILE.test(name) && !name.startsWith('._')) found.push([prefix + name, handle]);
+  }
+  return found.sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
+// Brings a mounted folder's songs and playlist in line with what is on disk.
+async function scan(folder) {
+  $('error').textContent = 'Reading folder…';
+  const files = await audioIn(folder.handle);
+  const known = new Map((await getTracks()).filter((t) => t.folder === folder.id).map((t) => [t.path, t.id]));
+  const ids = [];
+  const skipped = [];
+  for (const [path, handle] of files) {
+    let id = known.get(path);
+    if (id === undefined) {
+      const file = await handle.getFile();
+      const duration = await readDuration(file);
+      if (duration === null) {
+        skipped.push(file.name);
+        continue;
+      }
+      id = await addTrack({ name: file.name.replace(AUDIO_FILE, ''), duration, folder: folder.id, path });
+    }
+    ids.push(id);
+  }
+  const gone = [...known.values()].filter((id) => !ids.includes(id));
+  if (gone.length) await send('remove', { ids: gone });
+
+  const playlist = (await getPlaylists()).find((p) => p.folder === folder.id);
+  // Songs the user added by hand from elsewhere stay in the playlist.
+  const others = (await getTracks()).filter((t) => t.folder !== folder.id).map((t) => t.id);
+  const trackIds = [...ids, ...(playlist?.trackIds.filter((id) => others.includes(id)) ?? [])];
+  const playlistId = await savePlaylist({ ...playlist, name: playlist?.name ?? folder.handle.name, folder: folder.id, trackIds });
+  await show(playlistId);
+  if (skipped.length) $('error').textContent = `Could not add: ${skipped.join(', ')}`;
+  else if (!ids.length) $('error').textContent = 'No MP3, FLAC, WAV or OGG files found.';
+}
+
+async function mountFolder() {
+  let handle;
+  try {
+    handle = await showDirectoryPicker({ id: 'music', mode: 'read' });
+  } catch (err) {
+    if (err.name !== 'AbortError') $('error').textContent = `Could not open the folder: ${err.message}`;
+    return;
+  }
+  // Picking a folder that is already mounted rescans it.
+  for (const folder of await getFolders()) {
+    if (await folder.handle.isSameEntry(handle)) return scan(folder);
+  }
+  const id = Date.now();
+  await saveFolder({ id, handle });
+  await scan({ id, handle });
+}
+
+async function rescan(playlist) {
+  const folder = folders.find((f) => f.id === playlist.folder);
+  if (!folder || !(await allowed({ folder: folder.id }))) return;
+  try {
+    await scan(folder);
+  } catch {
+    $('error').textContent = 'Could not read the folder. Has it been moved or deleted?';
+  }
+}
+
+function confirmUnmount(playlist, then) {
+  confirmDelete('Unmount folder?', `“${playlist.name}” and its songs will be removed from this player. The files on your computer are not touched.`, 'Unmount', async () => {
+    const ids = (await getTracks()).filter((t) => t.folder === playlist.folder).map((t) => t.id);
+    await send('remove', { ids });
+    await removePlaylist(playlist.id);
+    await removeFolder(playlist.folder);
+    await then();
+  });
+}
+
 // Folders can hold cover art and other files, so keep only audio files, in path order.
 function addFolderFiles(files, folderName) {
   const path = (f) => f.webkitRelativePath || f.name;
@@ -666,12 +777,16 @@ async function filesIn(entry) {
 }
 
 $('add-link').addEventListener('click', askLinks);
-$('add').addEventListener('click', () => $('files').click());
+$('add').addEventListener('click', () => openDialog(
+  'Add music',
+  closingItem('note', 'Songs', () => $('files').click()),
+  closingItem('folder', 'Folder (copies the songs)', () => $('folder').click()),
+  closingItem('folder', 'Mount folder (no copying)', mountFolder),
+));
 $('files').addEventListener('change', async (e) => {
   await addFiles([...e.target.files]);
   e.target.value = '';
 });
-$('add-folder').addEventListener('click', () => $('folder').click());
 $('folder').addEventListener('change', async (e) => {
   const files = [...e.target.files];
   await addFolderFiles(files, files[0]?.webkitRelativePath.split('/')[0]);
@@ -711,23 +826,32 @@ $('station-search').addEventListener('input', () => {
 $('view-menu').addEventListener('click', viewMenu);
 $('search').addEventListener('input', renderList);
 $('play-all').addEventListener('click', () => {
-  if (player.playlistId === viewId && player.currentId !== null) return send('toggle');
+  if (player.playlistId === viewId && player.currentId !== null) return toggle();
   const list = viewTracks();
   if (!list.length) return;
   const start = player.shuffle ? list[Math.floor(Math.random() * list.length)] : list[0];
-  send('play', { id: start.id, playlistId: viewId });
+  playTrack(start, viewId);
 });
 
 $('toggle').addEventListener('click', () => {
   if (shownMode === 'online' && !player.station) return void (stations.length && playStation(stations[0]));
-  send('toggle');
+  toggle();
 });
-for (const cmd of ['next', 'prev', 'shuffle', 'repeat']) {
+// These can start a song, so folder access is checked while there is still a click to ask with.
+const currentTrack = () => tracks.find((t) => t.id === player.currentId) ?? viewTracks()[0];
+async function toggle() {
+  if (player.playing || shownMode === 'online' || (await allowed(currentTrack()))) await send('toggle');
+}
+for (const cmd of ['next', 'prev']) {
+  $(cmd).addEventListener('click', async () => (shownMode === 'online' || (await allowed(currentTrack()))) && send(cmd));
+}
+for (const cmd of ['shuffle', 'repeat']) {
   $(cmd).addEventListener('click', () => send(cmd));
 }
 $('volume').addEventListener('input', (e) => {
   fill(e.target);
   $('volume-number').value = Math.round(e.target.value * 100);
+  showLevel(e.target.value);
   send('volume', { value: Number(e.target.value) });
 });
 $('volume-number').addEventListener('input', (e) => {
@@ -735,6 +859,7 @@ $('volume-number').addEventListener('input', (e) => {
   const value = Math.min(Math.max(Number(e.target.value), 0), 100) / 100;
   $('volume').value = value;
   fill($('volume'));
+  showLevel(value);
   send('volume', { value });
 });
 // Leaving the box shows the value actually in use.
