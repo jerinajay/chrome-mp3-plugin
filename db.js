@@ -23,6 +23,7 @@ async function run(mode, action, store = 'tracks') {
 }
 
 export const addTrack = (track) => run('readwrite', (s) => s.add(track));
+export const saveTrack = (track) => run('readwrite', (s) => s.put(track));
 export const getTrack = (id) => run('readonly', (s) => s.get(id));
 export const getTracks = () => run('readonly', (s) => s.getAll());
 export const removeTrack = (id) => run('readwrite', (s) => s.delete(id));

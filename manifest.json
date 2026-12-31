@@ -1,10 +1,12 @@
 {
   "manifest_version": 3,
   "name": "MP3 Player",
-  "version": "1.2.0",
-  "description": "Play your local MP3 files or internet radio stations, with background playback.",
+  "version": "1.3.0",
+  "description": "Play your local MP3 files internet radio stations or YouTube links, with background playback.",
   "minimum_chrome_version": "123",
-  "permissions": ["offscreen", "sidePanel"],
+  "permissions": ["offscreen", "sidePanel", "storage"],
+  "host_permissions": ["https://www.youtube.com/*"],
+  "content_scripts": [{ "matches": ["https://www.youtube.com/*"], "js": ["youtube.js"] }],
   "background": { "service_worker": "background.js" },
   "action": { "default_title": "Open MP3 Player" },
   "commands": {

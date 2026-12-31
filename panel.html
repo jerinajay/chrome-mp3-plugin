@@ -22,6 +22,7 @@
     <symbol id="i-plus" viewBox="0 0 24 24"><path class="line" d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-minus" viewBox="0 0 24 24"><path class="line" d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h8"/></symbol>
     <symbol id="i-radio" viewBox="0 0 24 24"><path class="line" d="M4 9h16v11H4zM6 9l11-6M8 14.500a1.500 1.500 0 1 0 .01 0M13 13h4M13 16h4"/></symbol>
+    <symbol id="i-youtube" viewBox="0 0 24 24"><path class="line" d="M6 5h12a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4zM10 9v6l5-3z"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><path class="line" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.500 1.500M17.500 17.500L19 19M5 19l1.500-1.500M17.500 6.500L19 5"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path class="line" d="M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z"/></symbol>
   </svg>
@@ -30,6 +31,7 @@
     <div id="mode" role="group" aria-label="Player mode">
       <button id="mode-offline" type="button" aria-pressed="true" aria-label="My Music" title="My Music"><svg><use href="#i-note"/></svg></button>
       <button id="mode-online" type="button" aria-pressed="false" aria-label="Radio" title="Radio"><svg><use href="#i-radio"/></svg></button>
+      <button id="mode-youtube" type="button" aria-pressed="false" aria-label="YouTube" title="YouTube"><svg><use href="#i-youtube"/></svg></button>
     </div>
     <nav id="tabs" aria-label="Playlists"></nav>
     <input id="station-search" type="search" placeholder="Search stations" aria-label="Search stations" hidden>
@@ -51,6 +53,7 @@
     <button id="play-all" class="round accent" aria-label="Play"><svg><use href="#i-play"/></svg></button>
     <button id="add" class="pill">＋ Songs</button>
     <button id="add-folder" class="pill">＋ Folder</button>
+    <button id="add-link" class="pill" hidden>＋ YouTube link</button>
     <button id="view-menu" class="icon" aria-label="More options"><svg><use href="#i-more"/></svg></button>
     <input id="files" type="file" accept=".mp3,.mpeg,audio/mpeg" multiple hidden>
     <input id="folder" type="file" webkitdirectory hidden>
@@ -88,11 +91,12 @@
       <button id="toggle" class="round play" title="Play" aria-label="Play"><svg><use href="#i-play"/></svg></button>
       <button id="next" class="icon" title="Next" aria-label="Next"><svg><use href="#i-next"/></svg></button>
       <button id="repeat" class="icon" title="Repeat: off" aria-label="Repeat: off"><svg><use href="#i-repeat"/></svg></button>
+      <button id="volume-button" class="icon" type="button" popovertarget="volume-popup" title="Volume" aria-label="Volume"><svg><use href="#i-volume"/></svg></button>
     </div>
-    <label class="volume">
-      <svg><use href="#i-volume"/></svg>
+    <div id="volume-popup" popover>
       <input id="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
-    </label>
+      <input id="volume-number" type="number" min="0" max="100" step="1" value="100" aria-label="Volume percent">
+    </div>
   </footer>
 
   <dialog id="dialog">

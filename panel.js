@@ -5,8 +5,9 @@ import { searchStations, getLanguages, getCountries } from './radio.js';
 
 const $ = (id) => document.getElementById(id);
 const AUDIO_FILE = /\.(mp3|mpeg)$/i; // some apps save MP3 audio as .mpeg
-let tracks = [];
+let tracks = []; // this mode's songs
 let playlists = [];
+const views = {}; // the playlist each mode was left on
 let viewId = null; // the playlist on screen; null is the whole library
 let player = { currentId: null, playlistId: null, playing: false };
 let seeking = false;
@@ -58,6 +59,8 @@ function render(state) {
   }
   $('volume').value = state.volume;
   fill($('volume'));
+  // Left alone while being typed in.
+  if (document.activeElement !== $('volume-number')) $('volume-number').value = Math.round(state.volume * 100);
   $('shuffle').classList.toggle('on', state.shuffle);
   $('repeat').classList.toggle('on', state.repeat !== 'off');
   $('repeat').classList.toggle('one', state.repeat === 'one');
@@ -66,6 +69,12 @@ function render(state) {
   // Shown once a song has looped; a single play-through without repeat is not a loop.
   const looped = state.loops > 1 || (state.loops === 1 && state.repeat !== 'off');
   const online = state.mode === 'online';
+  // A YouTube length is only known once it has played.
+  const current = tracks.find((t) => t.id === state.currentId);
+  if (current?.youtubeId && !current.duration && state.duration) {
+    current.duration = state.duration;
+    renderList();
+  }
   $('live').hidden = !online || !state.station;
   $('live').textContent = state.buffering ? 'Connecting…' : 'LIVE';
   $('loops').hidden = online || !looped;
@@ -150,7 +159,7 @@ function renderList() {
   $('list').replaceChildren(...rows);
   $('empty').hidden = rows.length > 0;
   $('empty').textContent = all.length ? 'No matching songs.'
-    : viewId === null ? 'Add MP3 files or a folder, or drop them here.'
+    : viewId === null ? (shownMode === 'youtube' ? 'Add YouTube links to build your list.' : 'Add MP3 files or a folder, or drop them here.')
     : 'This playlist is empty. Add songs here, or use ⋯ on a song in All songs.';
   highlight();
 }
@@ -279,23 +288,37 @@ function openRadio() {
 
 // Nothing is requested from the internet until online mode is opened.
 function showMode(mode) {
+  if (shownMode !== 'online') views[shownMode] = viewId;
   shownMode = mode;
   const online = mode === 'online';
+  const youtube = mode === 'youtube';
+  for (const id of ['add', 'add-folder']) $(id).hidden = youtube;
+  $('add-link').hidden = !youtube;
+  if ($('dialog').open) $('dialog').close();
   document.body.classList.toggle('online', online);
   $('offline').hidden = online;
   $('tabs').hidden = online;
   $('station-search').hidden = !online;
   $('online').hidden = !online;
-  $('mode-offline').setAttribute('aria-pressed', !online);
   $('mode-online').setAttribute('aria-pressed', online);
+  $('mode-offline').setAttribute('aria-pressed', mode === 'offline');
+  $('mode-youtube').setAttribute('aria-pressed', youtube);
   $('error').textContent = '';
-  if (online) openRadio();
-  highlight();
+  if (online) {
+    openRadio();
+    return highlight();
+  }
+  viewId = views[mode] ?? null;
+  $('search').value = '';
+  refresh().then(() => render(player)); // song lengths come from the list just loaded
 }
 
 // Reloads the library and playlists, then redraws everything.
 async function refresh() {
-  [tracks, playlists] = await Promise.all([getTracks(), getPlaylists()]);
+  const [allTracks, allPlaylists] = await Promise.all([getTracks(), getPlaylists()]);
+  const youtube = shownMode === 'youtube';
+  tracks = allTracks.filter((t) => Boolean(t.youtubeId) === youtube);
+  playlists = allPlaylists.filter((p) => Boolean(p.youtube) === youtube);
   if (viewId !== null && !viewPlaylist()) viewId = null;
 
   const all = button(`tab${viewId === null ? ' active' : ''}`, 'All songs', () => show(null));
@@ -449,7 +472,7 @@ function askName(title, value, onSave) {
 }
 
 async function createPlaylist(name, trackIds = []) {
-  const id = await savePlaylist({ name, trackIds });
+  const id = await savePlaylist({ name, trackIds, youtube: shownMode === 'youtube' });
   await show(id);
 }
 
@@ -475,7 +498,7 @@ function trackMenu(track) {
     }));
   }
   options.push(element('hr', ''), menuItem('trash', 'Delete from library', () => {
-    confirmDelete('Delete song?', `“${track.name}” will be removed from every playlist. The file on your computer is not touched.`, 'Delete', async () => {
+    confirmDelete('Delete song?', `“${track.name}” will be removed from every playlist.${track.youtubeId ? '' : ' The file on your computer is not touched.'}`, 'Delete', async () => {
       await send('remove', { id: track.id });
       await refresh();
     });
@@ -487,7 +510,7 @@ function viewMenu() {
   const playlist = viewPlaylist();
   if (!playlist) {
     return openDialog('All songs', menuItem('trash', 'Delete all songs and playlists', () => {
-      confirmDelete('Delete everything?', 'All songs and playlists will be removed from this player. Files on your computer are not touched.', 'Delete all', async () => {
+      confirmDelete('Delete everything?', shownMode === 'youtube' ? 'All YouTube links and their playlists will be removed. My Music is not affected.' : 'All songs and playlists will be removed from My Music. Files on your computer are not touched.', 'Delete all', async () => {
         await send('clear');
         await refresh();
       });
@@ -527,7 +550,7 @@ async function addFiles(files, folderName) {
   $('error').textContent = '';
   for (const file of files) {
     const name = file.name.replace(AUDIO_FILE, '');
-    const existing = library.find((t) => t.name === name && t.blob.size === file.size);
+    const existing = library.find((t) => t.name === name && t.blob?.size === file.size);
     if (existing) {
       ids.push(existing.id);
       continue;
@@ -548,12 +571,73 @@ async function addFiles(files, folderName) {
   }
   if (target !== null) await addToPlaylist(target, ids);
   else if (folderName && ids.length) {
-    const existing = (await getPlaylists()).find((p) => p.name === folderName);
+    const existing = (await getPlaylists()).find((p) => !p.youtube && p.name === folderName);
     if (existing) await addToPlaylist(existing.id, ids);
     viewId = existing?.id ?? (await savePlaylist({ name: folderName, trackIds: [...new Set(ids)] }));
   }
   await refresh();
   if (skipped.length) $('error').textContent = `Could not add: ${skipped.join(', ')}`;
+}
+
+// The video id in a youtube.com or youtu.be address, or null.
+function videoId(text) {
+  let url;
+  try {
+    url = new URL(/^https?:/i.test(text) ? text : `https://${text}`);
+  } catch {
+    return null;
+  }
+  const host = url.hostname.replace(/^(www|m|music)\./, '');
+  const id = host === 'youtu.be' ? url.pathname.slice(1)
+    : host !== 'youtube.com' ? null
+    : url.searchParams.get('v') ?? url.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)/)?.[1];
+  return /^[\w-]{11}$/.test(id ?? '') ? id : null;
+}
+
+async function videoTitle(id) {
+  try {
+    const url = encodeURIComponent(`https://www.youtube.com/watch?v=${id}`);
+    const res = await fetch(`https://www.youtube.com/oembed?format=json&url=${url}`, { signal: AbortSignal.timeout(8000) });
+    return (await res.json()).title || `YouTube video ${id}`;
+  } catch {
+    return `YouTube video ${id}`;
+  }
+}
+
+async function addLinks(text) {
+  const target = viewId;
+  const words = text.split(/[\s,]+/).filter(Boolean);
+  const found = [...new Set(words.map(videoId).filter(Boolean))];
+  const skipped = words.filter((w) => !videoId(w));
+  $('error').textContent = found.length ? 'Adding…' : '';
+  const library = await getTracks();
+  const ids = [];
+  for (const youtubeId of found) {
+    ids.push(library.find((t) => t.youtubeId === youtubeId)?.id
+      ?? (await addTrack({ name: await videoTitle(youtubeId), duration: 0, youtubeId })));
+  }
+  if (target !== null) await addToPlaylist(target, ids);
+  await refresh();
+  $('error').textContent = skipped.length ? `Not a YouTube video link: ${skipped.join(', ')}` : '';
+}
+
+function askLinks() {
+  const input = element('input', '');
+  input.placeholder = 'Paste one or more video links';
+  input.setAttribute('aria-label', input.placeholder);
+  const submit = async () => {
+    const text = input.value.trim();
+    if (!text) return input.focus();
+    $('dialog').close();
+    await addLinks(text);
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    submit();
+  });
+  showDialog('Add YouTube links', [input], button('pill accent', 'Add', submit));
+  input.focus();
 }
 
 // Folders can hold cover art and other files, so keep only MP3s, in path order.
@@ -581,6 +665,7 @@ async function filesIn(entry) {
   }
 }
 
+$('add-link').addEventListener('click', askLinks);
 $('add').addEventListener('click', () => $('files').click());
 $('files').addEventListener('change', async (e) => {
   await addFiles([...e.target.files]);
@@ -613,7 +698,7 @@ $('theme').addEventListener('click', () => {
 systemDark.addEventListener('change', applyTheme);
 applyTheme();
 
-for (const mode of ['offline', 'online']) {
+for (const mode of ['offline', 'online', 'youtube']) {
   $(`mode-${mode}`).addEventListener('click', () => send('mode', { mode }));
 }
 for (const id of Object.keys(pickers)) $(id).addEventListener('click', () => filterPicker(id));
@@ -642,8 +727,18 @@ for (const cmd of ['next', 'prev', 'shuffle', 'repeat']) {
 }
 $('volume').addEventListener('input', (e) => {
   fill(e.target);
+  $('volume-number').value = Math.round(e.target.value * 100);
   send('volume', { value: Number(e.target.value) });
 });
+$('volume-number').addEventListener('input', (e) => {
+  if (e.target.value === '') return; // still typing
+  const value = Math.min(Math.max(Number(e.target.value), 0), 100) / 100;
+  $('volume').value = value;
+  fill($('volume'));
+  send('volume', { value });
+});
+// Leaving the box shows the value actually in use.
+$('volume-number').addEventListener('change', (e) => (e.target.value = Math.round($('volume').value * 100)));
 $('seek').addEventListener('input', (e) => {
   seeking = true;
   fill(e.target);
@@ -664,7 +759,7 @@ addEventListener('dragleave', (e) => {
 addEventListener('drop', async (e) => {
   e.preventDefault();
   document.body.classList.remove('dragging');
-  if (shownMode === 'online') return;
+  if (shownMode !== 'offline') return;
   // Entries must be read before the first await, while the drop data is still available.
   const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry()).filter(Boolean);
   const files = [];

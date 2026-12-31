@@ -1,23 +1,37 @@
 // The audio engine. Offscreen documents only get chrome.runtime, so settings live in localStorage.
 // Chrome closes this document after about 30s of silence; saved state lets it resume.
 import {
-  getTrack, getTracks, removeTrack, clearTracks,
-  getPlaylist, getPlaylists, savePlaylist, clearPlaylists,
+  getTrack, getTracks, saveTrack, removeTrack,
+  getPlaylist, getPlaylists, savePlaylist, removePlaylist,
 } from './db.js';
 import { countClick } from './radio.js';
 
 const audio = document.getElementById('audio');
 const saved = JSON.parse(localStorage.getItem('state') || '{}');
-const state = { mode: 'offline', station: null, stations: [], playlistId: null, currentId: null, loops: 0, position: 0, volume: 1, shuffle: false, repeat: 'off', ...saved };
+const state = { mode: 'offline', station: null, stations: [], playlistId: null, currentId: null, loops: 0, position: 0, volume: 1, shuffle: false, repeat: 'off', youtube: null, ytPlaying: false, ytDuration: 0, places: {}, history: [], ...saved };
 
 let loadedId = null;
 let objectUrl = null;
 let error = '';
 let liveId = null; // the radio station connected to the audio element
-let history = []; // previously played ids, for "previous" and shuffle
+let history = state.history; // previously played ids, for "previous" and shuffle
 audio.volume = state.volume;
 
-const save = () => localStorage.setItem('state', JSON.stringify(state));
+const save = () => localStorage.setItem('state', JSON.stringify({ ...state, history }));
+
+// YouTube plays in its own tab, which only the service worker can reach.
+// state.youtube is the video being played there, or null.
+const tab = (action, data = {}) => chrome.runtime.sendMessage({ type: 'youtube', action, ...data });
+const isPlaying = () => (state.youtube ? state.ytPlaying : !audio.paused);
+
+async function openVideo() {
+  state.ytPlaying = true;
+  save();
+  const result = await tab('open', { videoId: state.youtube, position: state.position, volume: state.volume });
+  if (result?.ok) return;
+  state.ytPlaying = false;
+  error = result?.error ?? 'Could not open YouTube.';
+}
 
 function snapshot() {
   return {
@@ -27,9 +41,9 @@ function snapshot() {
     currentId: state.currentId,
     playlistId: state.playlistId,
     loops: state.loops, // times the current song has played through in a row
-    position: loadedId === null ? state.position : audio.currentTime,
-    duration: Number.isFinite(audio.duration) ? audio.duration : 0,
-    playing: !audio.paused,
+    position: loadedId === null || state.youtube ? state.position : audio.currentTime,
+    duration: state.youtube ? state.ytDuration : Number.isFinite(audio.duration) ? audio.duration : 0,
+    playing: isPlaying(),
     volume: state.volume,
     shuffle: state.shuffle,
     repeat: state.repeat,
@@ -41,6 +55,11 @@ function snapshot() {
 const broadcast = () => chrome.runtime.sendMessage({ type: 'state', state: snapshot() }).catch(() => {});
 
 function unload() {
+  if (state.youtube) {
+    tab('pause').catch(() => {});
+    state.youtube = null;
+    state.ytPlaying = false;
+  }
   audio.pause();
   audio.removeAttribute('src');
   audio.load();
@@ -90,9 +109,14 @@ async function load(id, startAt = 0) {
     save();
     return false;
   }
-  objectUrl = URL.createObjectURL(track.blob);
-  audio.src = objectUrl;
-  audio.currentTime = startAt;
+  if (track.youtubeId) {
+    state.youtube = track.youtubeId;
+    state.ytDuration = track.duration;
+  } else {
+    objectUrl = URL.createObjectURL(track.blob);
+    audio.src = objectUrl;
+    audio.currentTime = startAt;
+  }
   if (id !== state.currentId) state.loops = 0;
   loadedId = state.currentId = id;
   state.position = startAt;
@@ -101,9 +125,11 @@ async function load(id, startAt = 0) {
   return true;
 }
 
-// The ids that next/previous move through: one playlist, or the whole library.
+const ofMode = (track) => Boolean(track.youtubeId) === (state.mode === 'youtube');
+
+// The ids that next/previous move through: one playlist, or all of this mode's songs.
 async function queueIds() {
-  const all = (await getTracks()).map((t) => t.id);
+  const all = (await getTracks()).filter(ofMode).map((t) => t.id);
   if (state.playlistId === null) return all;
   const playlist = await getPlaylist(state.playlistId);
   if (playlist) return playlist.trackIds.filter((id) => all.includes(id));
@@ -116,6 +142,7 @@ async function play(id = state.currentId) {
   if (id === null) id = (await queueIds())[0] ?? null;
   if (id === null) return;
   if (id !== loadedId && !(await load(id, id === state.currentId ? state.position : 0))) return;
+  if (state.youtube) return openVideo();
   try {
     await audio.play();
   } catch {
@@ -131,7 +158,7 @@ async function step(direction, automatic = false) {
   let next;
 
   if (direction < 0) {
-    if (audio.currentTime > 3) return void (audio.currentTime = 0);
+    if ((state.youtube ? state.position : audio.currentTime) > 3) return seek(0);
     next = state.shuffle ? history.pop() : ids[(Math.max(index, 0) - 1 + ids.length) % ids.length];
     if (!ids.includes(next)) next = ids[0];
   } else {
@@ -154,19 +181,45 @@ async function step(direction, automatic = false) {
 }
 
 // Stops the sound; a live stream is also disconnected.
-const pause = () => (liveId === null ? audio.pause() : unload());
+function pause() {
+  if (state.youtube) {
+    state.ytPlaying = false;
+    save();
+    return tab('pause');
+  }
+  return liveId === null ? audio.pause() : unload();
+}
+
+async function seek(time) {
+  if (!state.youtube && loadedId === null && state.currentId !== null) await load(state.currentId, state.position);
+  state.position = time;
+  if (state.youtube) await tab('seek', { position: time });
+  else audio.currentTime = time;
+  save();
+}
+
+// My Music and YouTube each remember their own song, playlist and position.
+function switchMode(mode) {
+  if (mode === state.mode) return;
+  unload();
+  error = '';
+  if (state.mode !== 'online') {
+    const { currentId, playlistId, position } = state;
+    state.places[state.mode] = { currentId, playlistId, position };
+  }
+  state.mode = mode;
+  if (mode !== 'online') {
+    Object.assign(state, { currentId: null, playlistId: null, position: 0, loops: 0 }, state.places[mode]);
+    history = [];
+  }
+  save();
+}
 
 const commands = {
   get: () => {},
-  mode: (m) => {
-    if (m.mode === state.mode) return;
-    unload(); // the saved song and position stay for the way back
-    error = '';
-    state.mode = m.mode;
-    save();
-  },
+  mode: (m) => switchMode(m.mode),
   radio: (m) => {
-    state.mode = 'online';
+    switchMode('online');
     state.stations = m.stations;
     tune(m.station);
     countClick(m.station.id);
@@ -180,17 +233,14 @@ const commands = {
     if (m.id !== undefined && m.id !== state.currentId && state.currentId !== null) history.push(state.currentId);
     return play(m.id);
   },
-  toggle: () => (audio.paused ? play() : pause()),
+  toggle: () => (isPlaying() ? pause() : play()),
   next: () => step(1),
   prev: () => step(-1),
-  seek: async (m) => {
-    if (loadedId === null && state.currentId !== null) await load(state.currentId, state.position);
-    audio.currentTime = state.position = m.time;
-    save();
-  },
+  seek: (m) => seek(m.time),
   volume: (m) => {
     audio.volume = state.volume = m.value;
     save();
+    if (state.youtube) tab('volume', { volume: m.value }).catch(() => {});
   },
   shuffle: () => {
     state.shuffle = !state.shuffle;
@@ -209,13 +259,48 @@ const commands = {
     }
     if (m.id === state.currentId) forgetCurrent();
   },
+  // Removes this mode's songs and playlists, leaving the other mode's alone.
   clear: async () => {
-    await clearTracks();
-    await clearPlaylists();
+    for (const track of await getTracks()) if (ofMode(track)) await removeTrack(track.id);
+    for (const playlist of await getPlaylists()) {
+      if (Boolean(playlist.youtube) === (state.mode === 'youtube')) await removePlaylist(playlist.id);
+    }
     state.playlistId = null;
     forgetCurrent();
   },
+  // What the YouTube tab reports about itself.
+  youtube: async (m) => {
+    if (!state.youtube || (m.videoId !== state.youtube && m.event !== 'closed')) return;
+    if (m.event === 'closed') state.ytPlaying = false;
+    else if (m.event === 'error') {
+      state.ytPlaying = false;
+      error = m.message;
+    } else if (m.event === 'ended') {
+      state.position = 0;
+      state.ytPlaying = false;
+      await finished();
+    } else {
+      state.ytPlaying = m.event !== 'pause';
+      state.position = m.position;
+      error = '';
+      if (m.duration && m.duration !== state.ytDuration) {
+        state.ytDuration = m.duration;
+        const track = await getTrack(state.currentId);
+        if (track) await saveTrack({ ...track, duration: m.duration });
+      }
+    }
+    save();
+  },
 };
+
+// The current song played to its end.
+async function finished() {
+  state.loops += 1;
+  save();
+  if (state.repeat !== 'one') await step(1, true);
+  else if (state.youtube) await openVideo();
+  else await audio.play();
+}
 
 function forgetCurrent() {
   unload();
@@ -250,17 +335,14 @@ audio.addEventListener('error', () => liveId !== null && failed());
 audio.addEventListener('ended', () =>
   enqueue(async () => {
     if (liveId !== null) return failed();
-    state.loops += 1;
-    save();
-    if (state.repeat === 'one') await audio.play();
-    else await step(1, true);
+    await finished();
     broadcast();
   }),
 );
 
 let lastSave = 0;
 audio.addEventListener('timeupdate', () => {
-  if (loadedId === null) return;
+  if (loadedId === null || state.youtube) return;
   state.position = audio.currentTime;
   if (Date.now() - lastSave > 1000) {
     lastSave = Date.now();
@@ -285,4 +367,14 @@ const media = {
 };
 for (const [action, handler] of Object.entries(media)) {
   navigator.mediaSession.setActionHandler(action, () => enqueue(handler));
+}
+
+// The tab may have gone while this document was closed, for example after a browser restart.
+if (state.youtube && state.ytPlaying) {
+  enqueue(async () => {
+    if ((await tab('status'))?.open) return;
+    state.ytPlaying = false;
+    save();
+    broadcast();
+  });
 }
