@@ -4,7 +4,7 @@ import {
 import { searchStations, getLanguages, getCountries } from './radio.js';
 
 const $ = (id) => document.getElementById(id);
-const AUDIO_FILE = /\.(mp3|mpeg)$/i; // some apps save MP3 audio as .mpeg
+const AUDIO_FILE = /\.(mp3|mpeg|flac|wav|ogg)$/i; // some apps save MP3 audio as .mpeg
 let tracks = []; // this mode's songs
 let playlists = [];
 const views = {}; // the playlist each mode was left on
@@ -159,7 +159,7 @@ function renderList() {
   $('list').replaceChildren(...rows);
   $('empty').hidden = rows.length > 0;
   $('empty').textContent = all.length ? 'No matching songs.'
-    : viewId === null ? (shownMode === 'youtube' ? 'Add YouTube links to build your list.' : 'Add MP3 files or a folder, or drop them here.')
+    : viewId === null ? (shownMode === 'youtube' ? 'Add YouTube links to build your list.' : 'Add MP3, FLAC, WAV or OGG files or a folder, or drop them here.')
     : 'This playlist is empty. Add songs here, or use ⋯ on a song in All songs.';
   highlight();
 }
@@ -640,13 +640,13 @@ function askLinks() {
   input.focus();
 }
 
-// Folders can hold cover art and other files, so keep only MP3s, in path order.
+// Folders can hold cover art and other files, so keep only audio files, in path order.
 function addFolderFiles(files, folderName) {
   const path = (f) => f.webkitRelativePath || f.name;
   const mp3s = files
     .filter((f) => AUDIO_FILE.test(f.name) && !f.name.startsWith('._'))
     .sort((a, b) => path(a).localeCompare(path(b), undefined, { numeric: true }));
-  if (!mp3s.length) return void ($('error').textContent = 'No MP3 files found.');
+  if (!mp3s.length) return void ($('error').textContent = 'No MP3, FLAC, WAV or OGG files found.');
   return addFiles(mp3s, folderName);
 }
 
@@ -770,7 +770,7 @@ addEventListener('drop', async (e) => {
   }
   const folderName = entries.length === 1 && entries[0].isDirectory ? entries[0].name : undefined;
   if (files.length) await addFiles(files, folderName);
-  else $('error').textContent = 'No MP3 files found.';
+  else $('error').textContent = 'No MP3, FLAC, WAV or OGG files found.';
 });
 
 chrome.runtime.onMessage.addListener((msg) => {

@@ -1,6 +1,6 @@
 # MP3 Player (Chrome extension)
 
-Plays local MP3 files, internet radio and YouTube links from Chrome's side panel.
+Plays local MP3, FLAC, WAV and OGG files, internet radio and YouTube links from Chrome's side panel.
 
 ## Install
 1. Open `chrome://extensions`

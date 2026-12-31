@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "MP3 Player",
-  "version": "1.3.0",
-  "description": "Play your local MP3 files internet radio stations or YouTube links, with background playback.",
+  "version": "1.3.1",
+  "description": "Play your local MP3, FLAC, WAV or OGG files, internet radio stations or YouTube links, with background playback.",
   "minimum_chrome_version": "123",
   "permissions": ["offscreen", "sidePanel", "storage"],
   "host_permissions": ["https://www.youtube.com/*"],

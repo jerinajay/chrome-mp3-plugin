@@ -1,6 +1,6 @@
 # Privacy policy
 
-This extension plays MP3 files that you choose from your computer, internet radio stations in Radio mode, and YouTube links in YouTube mode.
+This extension plays audio files (MP3, FLAC, WAV and OGG) that you choose from your computer, internet radio stations in Radio mode, and YouTube links in YouTube mode.
 
 - **What is stored:** copies of the audio files you add, their names and lengths, your playlists, player settings such as volume, theme and playback position, your radio filters and the last station played, and the YouTube links you add with their titles and lengths.
 - **Where it is stored:** only in your browser's local storage on your device.
